@@ -152,9 +152,18 @@ SETTINGS_SINGLETONS: frozenset = frozenset(
 SETTINGS_METADATA_FIELDS: frozenset = frozenset({"id", "name", "access_control"})
 
 
+# A feature the tenant lacks or has not set up also answers with 400 or 409.
+_UNAVAILABLE_MARKERS = (
+    "NOT_SUBSCRIBED",
+    "is not enabled for your org",
+    "have not been configured",
+)
+
+
 def _is_unavailable(exc: Exception) -> bool:
     status = getattr(getattr(exc, "response", None), "status_code", None)
-    return status in (401, 403, 404) or "NOT_SUBSCRIBED" in str(exc)
+    message = str(exc)
+    return status in (401, 403, 404) or any(marker in message for marker in _UNAVAILABLE_MARKERS)
 
 
 _META_KEYS = frozenset({"creation_time", "modified_time", "modified_by"})

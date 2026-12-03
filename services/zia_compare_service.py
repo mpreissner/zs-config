@@ -49,7 +49,19 @@ _META_KEYS = _NAME_KEYS | {"description", "order"}
 _VOLATILE_KEY = re.compile(
     r"(^|_)(last_)?(modified|modification|created|creation)(_|$)|^create_time$|(urls|ip_ranges|parent_category)_count$"
 )
-_VOLATILE_KEYS = frozenset({"pac_url", "pac_sub_url"})
+_VOLATILE_KEYS = frozenset(
+    {"pac_url", "pac_sub_url", "profile_seq", "smart_isolation_profile_id"}
+)
+
+# Keys that only identify or count things for one type: hit counters, the tenant's
+# cloud domain, and a label Zscaler sets on some tenants' predefined services.
+_TYPE_SKIP_KEYS = {"pac_file": {"total_hits", "domain"}, "network_service": {"tag"}}
+
+# Isolation profile URLs embed the tenant's own ids.
+_ISOLATION_URL = re.compile(r"^https://redirect\.isolation\.[^/]+/tenant/")
+
+# DLP engine expressions point at dictionaries as D<id>.S
+_DICTIONARY_REF = re.compile(r"\bD(\d+)(?=\.S)")
 
 # A nested dict carrying nothing beyond these is a pointer to another object.
 _REF_KEYS = frozenset(
@@ -86,12 +98,15 @@ class _Names:
     def __init__(self, rows: list):
         self.by_id: Dict[str, set] = {}
         self.categories: Dict[str, str] = {}
+        self.dictionaries: Dict[str, str] = {}
         for row in rows:
             if not row["name"]:
                 continue
             self.by_id.setdefault(row["zia_id"], set()).add(row["name"])
             if row["type"] == "url_category":
                 self.categories[row["zia_id"]] = row["name"]
+            elif row["type"] == "dlp_dictionary":
+                self.dictionaries[row["zia_id"]] = row["name"]
 
     def lookup(self, ref_id) -> str:
         # Negative ids are system objects, identical in every tenant.
@@ -121,6 +136,10 @@ def _canonical(value, names: _Names, key: str = ""):
         return sorted((_canonical(v, names, key) for v in value), key=_sort_key)
     if isinstance(value, str) and _CUSTOM_CATEGORY.match(value):
         return names.categories.get(value, value)
+    if isinstance(value, str) and _ISOLATION_URL.match(value):
+        return "tenant isolation profile URL"
+    if isinstance(value, str) and key == "engine_expression":
+        return _DICTIONARY_REF.sub(lambda m: f"[{names.dictionaries.get(m[1], m[1])}]", value)
     return value
 
 
@@ -145,7 +164,8 @@ def functional_hash(payload: dict) -> str:
 def _prepare(row: dict, names: _Names) -> dict:
     raw = row["raw"]
     snake = _snake_keys(raw)
-    payload = functional_payload(raw, names)
+    skipped = _TYPE_SKIP_KEYS.get(row["type"], set())
+    payload = {k: v for k, v in functional_payload(raw, names).items() if k not in skipped}
     name = row["name"] or row["zia_id"]
     # A record with no name of its own is stored under its id, which is local to
     # the tenant and must not be reported as a naming difference.
