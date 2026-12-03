@@ -160,7 +160,7 @@ App Connectors, Service Edges, Application Segments, Segment Groups, Browser Acc
 Device Search (health metrics), User Lookup (ZDX score, device count)
 
 **ZCC — Client Connector**
-All Devices (list/search/OTP), Trusted Networks, Forwarding Profiles, App Profiles, Bypass App Services
+All Devices (list/search/OTP), Trusted Networks, Forwarding Profiles, App Profiles, Application Profiles, Bypass App Services, IP and Process Apps, Company Info, Admin Users and Roles, Device Cleanup, Group Entitlements, Fail Open, Web Privacy, Config Snapshots
 
 **ZIdentity**
 Users, Groups (with members), API Clients (details and secrets)

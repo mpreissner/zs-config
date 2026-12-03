@@ -1461,7 +1461,9 @@ def _manage_bypass_apps(policy_row: dict, client, tenant):
     service = ZCCService(client, tenant_id=tenant.id)
     policy_raw = policy_row["raw_config"]
     policy_name = policy_row["name"] or policy_raw.get("name", "")
-    policy_id = policy_raw.get("id") or int(policy_row["zcc_id"])
+    policy_id = policy_raw.get("id")
+    if policy_id is None:
+        policy_id = int(float(policy_row["zcc_id"]))
 
     # raw_config for web_policy uses the API's native camelCase keys
     raw_bypass_ids = (
@@ -1545,6 +1547,7 @@ def _manage_bypass_apps(policy_row: dict, client, tenant):
     # Remove fields not expected by the API
     updated_policy.pop("bypass_custom_app_ids", None)
     updated_policy.pop("device_type", None)
+    updated_policy.pop("zcc_key", None)
 
     console.print(
         f"\n[bold]Pending:[/bold] {change_desc} ({len(current_ids)} → {len(new_ids)} total)"
@@ -1620,7 +1623,9 @@ def _activate_web_policies(client, tenant):
     errors = []
     for r in selected:
         cfg = r["raw_config"]
-        pid = cfg.get("id") or int(r["zcc_id"])
+        pid = cfg.get("id")
+        if pid is None:
+            pid = int(float(r["zcc_id"]))
         name = r["name"] or ""
         with console.status(f"Activating {name}..."):
             try:
@@ -1657,7 +1662,9 @@ def _delete_web_policy(client, tenant):
         return
 
     cfg = selected["raw_config"]
-    pid = cfg.get("id") or int(selected["zcc_id"])
+    pid = cfg.get("id")
+    if pid is None:
+        pid = int(float(selected["zcc_id"]))
     name = selected["name"] or ""
 
     console.print(f"\n[red]This will permanently delete:[/red] [bold]{name}[/bold] (id: {pid})")
@@ -1707,7 +1714,8 @@ def _view_traffic_profile(tenant):
         return
 
     policy_raw = selected["raw_config"]
-    policy_id = str(policy_raw.get("id") or selected["zcc_id"] or "")
+    raw_id = policy_raw.get("id")
+    policy_id = str(raw_id if raw_id is not None else selected["zcc_id"] or "")
     fp_id = str(policy_raw.get("forwardingProfileId") or "")
 
     from db.database import get_session
