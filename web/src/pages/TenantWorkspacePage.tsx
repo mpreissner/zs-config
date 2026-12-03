@@ -205,7 +205,7 @@ import { cancelJob, fetchActiveImportJob } from "../api/jobs";
 import LoadingSpinner from "../components/LoadingSpinner";
 import ErrorMessage from "../components/ErrorMessage";
 import Accordion from "../components/Accordion";
-import ImportedAccordions, { IMPORTED_FAMILIES } from "../components/ImportedResources";
+import ImportedAccordions, { IMPORTED_FAMILIES, IMPORTED_ZPA_FAMILIES } from "../components/ImportedResources";
 import CopyButton from "../components/CopyButton";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { useActiveTenant } from "../context/ActiveTenantContext";
@@ -6012,6 +6012,7 @@ function ImportProductModal({
     if (!isDone) return;
     qc.invalidateQueries({ queryKey: ["tenant", tenant.id] });
     qc.invalidateQueries({ queryKey: ["zia-imported", tenant.name] });
+    qc.invalidateQueries({ queryKey: ["zpa-imported", tenant.name] });
   }, [isDone, qc, tenant.id, tenant.name]);
 
   const err = mutErr ?? streamError;
@@ -7048,6 +7049,7 @@ function ZpaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="Service Edges" isOpen={!!open.serviceEdges} onToggle={() => toggle("serviceEdges")}>
           <ServiceEdgesSection tenantName={tenant.name} isOpen={!!open.serviceEdges} />
         </Accordion>
+        <ImportedAccordions product="zpa" tenantName={tenant.name} families={IMPORTED_ZPA_FAMILIES.infrastructure} />
       </SectionGroup>
 
       {/* Access Policy */}
@@ -7055,6 +7057,7 @@ function ZpaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="Access Policy Rules" isOpen={!!open.accessPolicyRules} onToggle={() => toggle("accessPolicyRules")}>
           <AccessPolicySection tenantName={tenant.name} isOpen={!!open.accessPolicyRules} />
         </Accordion>
+        <ImportedAccordions product="zpa" tenantName={tenant.name} families={IMPORTED_ZPA_FAMILIES.policy} />
       </SectionGroup>
 
       {/* Applications */}
@@ -7086,6 +7089,7 @@ function ZpaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="User Portals" isOpen={!!open.userPortals} onToggle={() => toggle("userPortals")}>
           <UserPortalsSection tenantName={tenant.name} isOpen={!!open.userPortals} />
         </Accordion>
+        <ImportedAccordions product="zpa" tenantName={tenant.name} families={IMPORTED_ZPA_FAMILIES.userPortals} />
       </SectionGroup>
 
       {/* PRA */}
@@ -7096,6 +7100,17 @@ function ZpaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="PRA Consoles" isOpen={!!open.praConsoles} onToggle={() => toggle("praConsoles")}>
           <PraConsolesSection tenantName={tenant.name} isOpen={!!open.praConsoles} />
         </Accordion>
+        <ImportedAccordions product="zpa" tenantName={tenant.name} families={IMPORTED_ZPA_FAMILIES.pra} />
+      </SectionGroup>
+
+      {/* AppProtection & Browser Isolation */}
+      <SectionGroup title="AppProtection & Browser Isolation" isOpen={!!groups.security} onToggle={() => toggleGroup("security")}>
+        <ImportedAccordions product="zpa" tenantName={tenant.name} families={IMPORTED_ZPA_FAMILIES.security} />
+      </SectionGroup>
+
+      {/* Administration */}
+      <SectionGroup title="Administration" isOpen={!!groups.admin} onToggle={() => toggleGroup("admin")}>
+        <ImportedAccordions product="zpa" tenantName={tenant.name} families={IMPORTED_ZPA_FAMILIES.administration} />
       </SectionGroup>
 
       {/* Config Snapshots */}

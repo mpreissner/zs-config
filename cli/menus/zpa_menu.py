@@ -227,17 +227,21 @@ def _reset_na_resources(client, tenant):
 
 def _import_config(client, tenant):
     from rich.progress import Progress, SpinnerColumn, BarColumn, TextColumn, TimeElapsedColumn
-    from services.zpa_import_service import ZPAImportService, RESOURCE_DEFINITIONS
+    from services.zpa_import_service import (
+        EXTRA_RESOURCES,
+        RESOURCE_DEFINITIONS,
+        ZPAImportService,
+    )
 
     console.print("\n[bold]Import ZPA Config[/bold]")
-    console.print(f"[dim]Fetching {len(RESOURCE_DEFINITIONS)} resource types from ZPA.[/dim]\n")
+    console.print(f"[dim]Fetching {len(RESOURCE_DEFINITIONS) + len(EXTRA_RESOURCES)} resource types from ZPA.[/dim]\n")
 
     confirmed = questionary.confirm("Start import?", default=True).ask()
     if not confirmed:
         return
 
     service = ZPAImportService(client, tenant_id=tenant.id)
-    total = len(RESOURCE_DEFINITIONS)
+    total = len(RESOURCE_DEFINITIONS) + len(EXTRA_RESOURCES)
 
     with Progress(
         SpinnerColumn(),

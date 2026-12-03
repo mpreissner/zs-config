@@ -55,6 +55,7 @@ class TenantConfig(Base):
         String(16), nullable=True
     )  # 'gov' (FedRAMP High) | 'govus' (FedRAMP Moderate)
     zpa_disabled_resources = Column(JSON, nullable=True)  # resource types auto-disabled after 401
+    zpa_unavailable_resources = Column(JSON, nullable=True)  # {type: "unavailable"|"failed"}
     zia_unavailable_resources = Column(JSON, nullable=True)  # {type: "unavailable"|"failed"}
     zia_disabled_resources = Column(JSON, nullable=True)  # resource types auto-disabled after 401
     zcc_disabled_resources = Column(JSON, nullable=True)  # resource types auto-disabled after 401
