@@ -3,9 +3,10 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { fetchTenants } from "../api/tenants";
 import {
   CompareCategory,
+  CompareProduct,
   CompareType,
-  downloadZiaComparisonReport,
-  fetchZiaComparison,
+  downloadComparisonReport,
+  fetchComparison,
 } from "../api/compare";
 import ErrorMessage from "../components/ErrorMessage";
 import LoadingSpinner from "../components/LoadingSpinner";
@@ -85,7 +86,13 @@ function Detail({ entry, a, b }: { entry: CompareType; a: string; b: string }) {
   );
 }
 
+const PRODUCTS: [CompareProduct, string][] = [
+  ["zia", "ZIA"],
+  ["zpa", "ZPA"],
+];
+
 export default function ComparePage() {
+  const [product, setProduct] = useState<CompareProduct>("zia");
   const [tenantA, setTenantA] = useState<number | "">("");
   const [tenantB, setTenantB] = useState<number | "">("");
   const [pair, setPair] = useState<[number, number] | null>(null);
@@ -98,14 +105,14 @@ export default function ComparePage() {
   });
 
   const comparison = useQuery({
-    queryKey: ["compare", "zia", pair?.[0], pair?.[1]],
-    queryFn: () => fetchZiaComparison(pair![0], pair![1]),
+    queryKey: ["compare", product, pair?.[0], pair?.[1]],
+    queryFn: () => fetchComparison(product, pair![0], pair![1]),
     enabled: pair !== null,
     retry: false,
   });
 
   const download = useMutation({
-    mutationFn: ([a, b]: [number, number]) => downloadZiaComparisonReport(a, b),
+    mutationFn: ([a, b]: [number, number]) => downloadComparisonReport(product, a, b),
   });
 
   const sorted = [...(tenants ?? [])].sort((x, y) => x.name.localeCompare(y.name));
@@ -135,8 +142,29 @@ export default function ComparePage() {
       <div>
         <h1 className="text-xl font-semibold text-gray-900">Compare tenants</h1>
         <p className="text-sm text-gray-500">
-          Functional differences between the last imported ZIA configurations.
+          Functional differences between the last imported configurations.
         </p>
+      </div>
+
+      <div className="flex gap-6 border-b border-gray-200">
+        {PRODUCTS.map(([key, title]) => (
+          <button
+            key={key}
+            className={`-mb-px border-b-2 pb-2 text-sm font-medium ${
+              product === key
+                ? "border-zs-500 text-zs-500"
+                : "border-transparent text-gray-500 hover:text-gray-700"
+            }`}
+            aria-current={product === key ? "page" : undefined}
+            onClick={() => {
+              setProduct(key);
+              setOpen(null);
+              download.reset();
+            }}
+          >
+            {title}
+          </button>
+        ))}
       </div>
 
       <div className="flex flex-wrap items-end gap-3">

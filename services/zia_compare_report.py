@@ -22,6 +22,11 @@ td.n{text-align:right;width:6.5rem}.muted{color:#718096}.val{white-space:pre-wra
   tr{break-inside:avoid}th{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 """
 
+_NOTES = {
+    "ZIA": "Credentials are never stored, so a difference between them cannot be detected.",
+    "ZPA": "Enrolled connectors and edges, directory data, administrators and keys are not compared.",
+}
+
 _COLUMNS = (
     ("identical", "Identical"),
     ("meta_mismatch", "Metadata mismatch"),
@@ -102,7 +107,7 @@ def _section(entry: dict, a: str, b: str) -> str:
     return "".join(parts)
 
 
-def render_html(result: dict) -> str:
+def render_html(result: dict, product: str = "ZIA") -> str:
     a, b = result["tenant_a"], result["tenant_b"]
     generated = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
@@ -122,9 +127,9 @@ def render_html(result: dict) -> str:
         "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>",
         "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; "
         "style-src 'unsafe-inline'\">",
-        f"<title>ZIA comparison: {escape(a['name'])} vs {escape(b['name'])}</title>",
+        f"<title>{product} comparison: {escape(a['name'])} vs {escape(b['name'])}</title>",
         f"<style>{_CSS}</style></head><body>",
-        "<h1>ZIA configuration comparison</h1>",
+        f"<h1>{product} configuration comparison</h1>",
         _table(
             ["", "Tenant", "Last import"],
             [
@@ -133,8 +138,7 @@ def render_html(result: dict) -> str:
             ],
         ),
         f"<p class='muted'>Generated {generated} from imported configuration. Names, descriptions "
-        "and ids do not affect whether two objects are functionally identical. Credentials are "
-        "never stored, so a difference between them cannot be detected.</p>",
+        f"and ids do not affect whether two objects are functionally identical. {_NOTES[product]}</p>",
         "<h2>Summary</h2>",
         _table(["Area"] + [label for _, label in _COLUMNS], summary_rows),
     ]

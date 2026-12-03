@@ -151,7 +151,7 @@ These ZIA areas are imported and shown read-only. They are included in tenant co
 
 An area your tenant is not subscribed to, or has not configured, is labeled as unavailable. Credential-like values are redacted at import. Run an import after upgrading to populate these views.
 
-**Tenant Comparison** — compare the imported ZIA configuration of two tenants. Objects are matched by what they do, so renames and description edits are reported separately from functional differences. Download the report as HTML, or print it to PDF.
+**Tenant Comparison** — compare the imported ZIA or ZPA configuration of two tenants. Objects are matched by what they do, so renames and description edits are reported separately from functional differences. Download the report as HTML, or print it to PDF.
 
 **ZPA — Private Access**
 App Connectors, Service Edges, Application Segments, Segment Groups, Browser Access Certificates, PRA Portals

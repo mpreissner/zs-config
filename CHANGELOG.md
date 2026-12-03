@@ -9,7 +9,7 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - **Broader ZIA import** — 65 more resource types are imported and shown read-only in the ZIA tab. Run an import to populate them.
-- **Tenant comparison** — compare ZIA configuration between two tenants and download the report.
+- **Tenant comparison** — compare ZIA or ZPA configuration between two tenants and download the report.
 
 ### Changed
 
