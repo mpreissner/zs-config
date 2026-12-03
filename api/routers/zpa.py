@@ -81,6 +81,26 @@ def _get_db_service(tenant_name: str, user: AuthUser):
 
 
 # ------------------------------------------------------------------
+# Imported resources (read-only, DB only)
+# ------------------------------------------------------------------
+
+_IMPORTED_POLICY_TYPES = frozenset(
+    f"policy_{name}"
+    for name in ("capabilities", "clientless", "credential", "portal", "vpn", "redirection", "siem")
+)
+
+
+@router.get("/{tenant}/imported/{resource_type}")
+def list_imported_resources(tenant: str, resource_type: str, user: AuthUser = Depends(require_user)):
+    from services.zpa_extra_resources import EXTRA_BY_TYPE, list_imported
+
+    t = _get_db_context(tenant, user)
+    if resource_type not in EXTRA_BY_TYPE and resource_type not in _IMPORTED_POLICY_TYPES:
+        raise HTTPException(status_code=404, detail=f"Unknown resource type '{resource_type}'")
+    return list_imported(t.id, resource_type)
+
+
+# ------------------------------------------------------------------
 # Certificates
 # ------------------------------------------------------------------
 

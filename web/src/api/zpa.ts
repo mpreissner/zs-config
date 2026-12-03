@@ -1,4 +1,5 @@
 import { apiFetch, getAuthHeaders } from "./client";
+import type { ImportedResources } from "./zia";
 
 export interface ZpaCertificate {
   id: string;
@@ -489,3 +490,9 @@ export const bulkCreateSegments = (
     body: form,
   });
 };
+
+export const fetchImportedZpaResources = (
+  tenant: string,
+  resourceType: string
+): Promise<ImportedResources> =>
+  apiFetch<ImportedResources>(`${base(tenant)}/imported/${resourceType}`);

@@ -264,6 +264,7 @@ def _migrate(engine) -> None:
         "ALTER TABLE tenant_configs ADD COLUMN zia_disabled_resources JSON",
         "ALTER TABLE tenant_configs ADD COLUMN zcc_disabled_resources JSON",
         "ALTER TABLE tenant_configs ADD COLUMN zia_unavailable_resources JSON",
+        "ALTER TABLE tenant_configs ADD COLUMN zpa_unavailable_resources JSON",
         "ALTER TABLE tenant_configs ADD COLUMN zpa_tenant_cloud VARCHAR(255)",
         "ALTER TABLE tenant_configs ADD COLUMN zia_tenant_id VARCHAR(255)",
         "ALTER TABLE tenant_configs ADD COLUMN zia_cloud VARCHAR(255)",

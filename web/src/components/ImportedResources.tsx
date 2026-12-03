@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { fetchImportedResources, ImportedResource } from "../api/zia";
+import { fetchImportedZpaResources } from "../api/zpa";
 import Accordion from "./Accordion";
 import LoadingSpinner from "./LoadingSpinner";
 import ErrorMessage from "./ErrorMessage";
 
-// Read-only views of the import-only ZIA types (services/zia_extra_resources.py).
+// Read-only views of the import-only types
+// (services/zia_extra_resources.py and services/zpa_extra_resources.py).
 
 interface ResourceType {
   type: string;
@@ -185,6 +187,141 @@ export const IMPORTED_FAMILIES = {
   ],
 } satisfies Record<string, Family[]>;
 
+export const IMPORTED_ZPA_FAMILIES = {
+  infrastructure: [
+    {
+      title: "Branch & Cloud Connectors",
+      types: [
+        list("branch_connector", "Branch Connectors"),
+        list("branch_connector_group", "Branch Connector Groups"),
+        list("cloud_connector", "Cloud Connectors"),
+        list("cloud_connector_group", "Cloud Connector Groups"),
+      ],
+    },
+    {
+      title: "Private Cloud",
+      types: [
+        list("private_cloud", "Private Clouds"),
+        list("private_cloud_controller", "Controllers"),
+        list("private_cloud_controller_group", "Controller Groups"),
+      ],
+    },
+    {
+      title: "Provisioning Keys",
+      types: [
+        list("connector_provisioning_key", "App Connector Keys"),
+        list("service_edge_provisioning_key", "Service Edge Keys"),
+      ],
+    },
+    {
+      title: "Schedules, Versions & Networks",
+      types: [
+        one("connector_schedule", "Connector Schedule"),
+        one("service_edge_schedule", "Service Edge Schedule"),
+        list("version_profile", "Version Profiles"),
+        list("extranet_resource_partner", "Extranet Partners"),
+        list("c2c_ip_range", "Client-to-Client IP Ranges"),
+      ],
+    },
+  ],
+  policy: [
+    {
+      title: "Other Policy Types",
+      types: [
+        list("policy_capabilities", "Capabilities"),
+        list("policy_clientless", "Clientless"),
+        list("policy_credential", "Credential"),
+        list("policy_portal", "Portal"),
+        list("policy_vpn", "VPN"),
+        list("policy_redirection", "Redirection"),
+        list("policy_siem", "SIEM"),
+      ],
+    },
+    {
+      title: "Tags, Group Sets & Step-Up Auth",
+      types: [
+        list("tag_namespace", "Tag Namespaces"),
+        list("tag_group", "Tag Groups"),
+        list("policy_group_set", "Policy Group Sets"),
+        list("step_up_auth_level", "Step-Up Auth Levels"),
+      ],
+    },
+  ],
+  security: [
+    {
+      title: "AppProtection",
+      types: [
+        list("inspection_profile", "Profiles"),
+        list("inspection_custom_control", "Custom Controls"),
+        list("inspection_predefined_control", "Predefined Controls"),
+        list("browser_protection_profile", "Browser Protection"),
+      ],
+    },
+    {
+      title: "Browser Isolation",
+      types: [
+        list("isolation_profile", "Isolation Profiles"),
+        list("cbi_profile", "CBI Profiles"),
+        list("cbi_zpa_profile", "CBI ZPA Profiles"),
+        list("cbi_banner", "Banners"),
+        list("cbi_certificate", "Certificates"),
+        list("managed_browser_profile", "Managed Browsers"),
+      ],
+    },
+  ],
+  userPortals: [
+    {
+      title: "Portal Links & AUP",
+      types: [list("user_portal_link", "Links"), list("user_portal_aup", "Acceptable Use Policies")],
+    },
+  ],
+  pra: [
+    {
+      title: "Approvals & Credential Pools",
+      types: [list("pra_approval", "Approvals"), list("pra_credential_pool", "Credential Pools")],
+    },
+  ],
+  administration: [
+    {
+      title: "Administrators & API Access",
+      types: [
+        list("administrator", "Administrators"),
+        list("admin_role", "Roles"),
+        list("permission_group", "Permission Groups"),
+        list("api_key", "API Keys"),
+        list("emergency_access_user", "Emergency Access Users"),
+      ],
+    },
+    {
+      title: "Authentication",
+      types: [
+        one("auth_domains", "Domains"),
+        one("sso_login_options", "SSO Login Options"),
+        one("iam_idp_mapping", "IdP Mapping"),
+        one("session_reauth_settings", "Session Reauthentication"),
+      ],
+    },
+    {
+      title: "Tenant Settings",
+      types: [
+        list("client_setting", "Client Settings"),
+        one("zia_cloud_config", "ZIA Cloud"),
+        list("config_override", "Config Overrides"),
+        list("business_continuity_settings", "Business Continuity"),
+        list("tenant_federation", "Federation"),
+        list("tenant_federation_partner", "Federation Partners"),
+      ],
+    },
+  ],
+} satisfies Record<string, Family[]>;
+
+const SOURCES = {
+  zia: fetchImportedResources,
+  zpa: fetchImportedZpaResources,
+};
+
+type Product = keyof typeof SOURCES;
+
 function fieldLabel(key: string): string {
   const spaced = key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/_/g, " ");
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
@@ -263,11 +400,19 @@ function ResourceList({ items }: { items: ImportedResource[] }) {
   );
 }
 
-function FamilyView({ tenantName, family }: { tenantName: string; family: Family }) {
+function FamilyView({
+  tenantName,
+  family,
+  product,
+}: {
+  tenantName: string;
+  family: Family;
+  product: Product;
+}) {
   const [active, setActive] = useState(family.types[0]);
   const { data, isLoading, error } = useQuery({
-    queryKey: ["zia-imported", tenantName, active.type],
-    queryFn: () => fetchImportedResources(tenantName, active.type),
+    queryKey: [`${product}-imported`, tenantName, active.type],
+    queryFn: () => SOURCES[product](tenantName, active.type),
   });
 
   function body() {
@@ -324,9 +469,11 @@ function FamilyView({ tenantName, family }: { tenantName: string; family: Family
 export default function ImportedAccordions({
   tenantName,
   families,
+  product = "zia",
 }: {
   tenantName: string;
   families: Family[];
+  product?: Product;
 }) {
   const [open, setOpen] = useState<Record<string, boolean>>({});
   return (
@@ -338,7 +485,7 @@ export default function ImportedAccordions({
           isOpen={!!open[family.title]}
           onToggle={() => setOpen((prev) => ({ ...prev, [family.title]: !prev[family.title] }))}
         >
-          <FamilyView tenantName={tenantName} family={family} />
+          <FamilyView tenantName={tenantName} family={family} product={product} />
         </Accordion>
       ))}
     </>
