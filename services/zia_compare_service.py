@@ -47,7 +47,7 @@ _NAME_KEYS = frozenset({"name", "configured_name", "instance_name", "display_nam
 _META_KEYS = _NAME_KEYS | {"description", "order"}
 
 _VOLATILE_KEY = re.compile(
-    r"(^|_)(last_)?(modified|modification|created|creation)(_|$)|^create_time$|_count$"
+    r"(^|_)(last_)?(modified|modification|created|creation)(_|$)|^create_time$|(urls|ip_ranges|parent_category)_count$"
 )
 _VOLATILE_KEYS = frozenset({"pac_url", "pac_sub_url"})
 

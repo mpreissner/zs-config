@@ -274,6 +274,7 @@ class ZIAImportService:
             attempted_types={d.resource_type for d in all_defs},
             failed=failed_types,
             unavailable=unavailable_types,
+            full_import=resource_types is None,
         )
 
         all_skipped = sorted(disabled_types)
@@ -354,13 +355,16 @@ class ZIAImportService:
                     disabled.append(resource_type)
                     tenant.zia_disabled_resources = disabled
 
-    def _record_unavailable(self, attempted_types: set, failed: set, unavailable: set) -> None:
+    def _record_unavailable(
+        self, attempted_types: set, failed: set, unavailable: set, full_import: bool
+    ) -> None:
         """Remember which types hold no trustworthy data, so a comparison between
         tenants does not read "never fetched" as "not configured".
         """
         with get_session() as session:
             tenant = session.get(TenantConfig, self.tenant_id)
-            if not tenant:
+            # NULL means no full import has run yet; a targeted one must not clear that.
+            if not tenant or (tenant.zia_unavailable_resources is None and not full_import):
                 return
             state = {
                 k: v
