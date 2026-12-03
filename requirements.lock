@@ -1747,7 +1747,7 @@ xmlsec==1.3.18 \
     --hash=sha256:fac8ab7110bdc5a12e9a98654f751071925b3a9c40bc29935c85d60eace6f054 \
     --hash=sha256:fafd9bdbbedc4ad2cd24251e916cbf10c39ac2795612ea7db0d9c885b401d37f
     # via python3-saml
-zscaler-sdk-python==1.11.3 \
-    --hash=sha256:074f65975e964842453b95629a639d61199a72bbbeb8ced13f5cf5ca1bf5bcec \
-    --hash=sha256:7dcd6617a0d48766d9cd0243b8453997051002d08e21b6b991fbb00a4cd97003
+zscaler-sdk-python==1.11.5 \
+    --hash=sha256:64e020a52a33c84386fa5d25cf32a86398e68912433cb04614a93f99732fb621 \
+    --hash=sha256:b16a6564651a3b2e5df27bffdf703a596d0d6333e6d54149fb0fe403f85d02d9
     # via zs-config (pyproject.toml)

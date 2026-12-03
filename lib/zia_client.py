@@ -116,6 +116,26 @@ class ZIAClient:
         """Direct HTTP GET to the ZIA API — returns the raw camelCase JSON."""
         return self._zia_request("GET", path).json()
 
+    def zia_get_all(self, path: str, page_size: int = 250) -> list:
+        """Direct HTTP GET of every page of a paginated list endpoint."""
+        items: list = []
+        previous = None
+        page = 1
+        while True:
+            params = {"page": page, "pageSize": page_size}
+            batch = self._zia_request("GET", path, params=params).json()
+            if not isinstance(batch, list):
+                raise ValueError(f"expected a list from {path}")
+            # An endpoint that ignores `page` would repeat itself forever.
+            if batch == previous:
+                break
+            items.extend(batch)
+            if len(batch) < page_size:
+                break
+            previous = batch
+            page += 1
+        return items
+
     def zia_put(self, path: str, payload: dict) -> dict:
         """Direct HTTP PUT to the ZIA API — bypasses the SDK's GET-merge-PUT behavior."""
         resp = self._zia_request("PUT", path, json=payload)
