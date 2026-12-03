@@ -21,6 +21,7 @@ from typing import Callable, List, Optional
 
 from db.database import get_session
 from db.models import SyncLog, TenantConfig, ZCCResource
+from lib.zcc_client import PartialFetchError
 from services import audit_service
 
 
@@ -43,10 +44,10 @@ RESOURCE_DEFINITIONS: List[ResourceDef] = [
     ResourceDef("forwarding_profile", "list_forwarding_profiles"),
     ResourceDef("admin_user", "list_admin_users", name_field="user_name"),
     ResourceDef("web_app_service", "list_web_app_services", name_field="app_name"),
-    ResourceDef("web_policy", "list_web_policies", name_field="name"),
+    ResourceDef("web_policy", "list_web_policies", id_field="zcc_key"),
     ResourceDef("fail_open_policy", "list_fail_open_policies"),
     ResourceDef("web_privacy", "get_web_privacy_singleton"),
-    ResourceDef("company_info", "list_company_info"),
+    ResourceDef("company_info", "list_company_info"),  # raw JSON
     ResourceDef("admin_role", "list_admin_roles", name_field="role_name"),
     # _direct_get: returns raw JSON (camelCase keys)
     ResourceDef("ip_app_predefined", "list_ip_apps_predefined", name_field="appName"),
@@ -58,10 +59,8 @@ RESOURCE_DEFINITIONS: List[ResourceDef] = [
     ResourceDef("entitlement_zpa", "get_zpa_entitlements_singleton", id_field="id"),
     # GET /getZdxGroupEntitlements — already in client
     ResourceDef("entitlement_zdx", "get_zdx_entitlements_singleton", id_field="id"),
-    # GET /application-profiles — direct, shape TBD
-    ResourceDef(
-        "application_profile", "list_application_profiles", id_field="id", name_field="name"
-    ),
+    # GET /application-profiles
+    ResourceDef("application_profile", "list_application_profiles", id_field="zcc_key"),
 ]
 
 
@@ -129,6 +128,11 @@ class ZCCImportService:
 
             try:
                 records = self._fetch(defn)
+            except PartialFetchError as exc:
+                # Store what was read, but delete nothing of this type.
+                records = exc.records
+                errors.append(f"{defn.resource_type}: {exc}")
+                failed_types.add(defn.resource_type)
             except Exception as exc:
                 if "401" in str(exc) or "403" in str(exc):
                     self._disable_resource_type(defn.resource_type)
@@ -157,8 +161,11 @@ class ZCCImportService:
             if progress_callback:
                 progress_callback(defn.resource_type, idx, total)
 
-        # A type whose fetch failed was not seen at all, so its rows are left alone.
-        deleted = self._mark_deleted(resource_types, run_start, skip_types=failed_types)
+        # A type that was not read in full (failed, partial or not entitled) keeps
+        # its rows: absence from this run says nothing about deletion.
+        deleted = self._mark_deleted(
+            resource_types, run_start, skip_types=failed_types | disabled_types
+        )
 
         all_skipped = sorted(disabled_types)
         attempted = total - len(
@@ -330,8 +337,8 @@ class ZCCImportService:
     ) -> int:
         """Mark rows not touched in this sync run as deleted.
 
-        skip_types are resource types whose fetch failed this run; their rows
-        are left as they were.
+        skip_types are resource types not read in full this run; their rows are
+        left as they were.
         """
         deleted = 0
         type_filter = [

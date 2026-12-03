@@ -7,6 +7,7 @@ from typing import Dict, List, Optional
 
 from db.database import get_session
 from db.models import ZCCResource, ZCCSnapshot, ZCCSnapshotItem
+from lib.zcc_client import PartialFetchError
 from services import audit_service
 
 logger = logging.getLogger(__name__)
@@ -465,6 +466,8 @@ class ZCCSnapshotService:
                 live_list = client.list_forwarding_profiles()
             else:
                 live_list = client.list_web_policies()
+        except PartialFetchError as exc:
+            live_list = exc.records
         except Exception as exc:
             for item in snap_list:
                 results.append(
@@ -479,12 +482,21 @@ class ZCCSnapshotService:
                 )
             return
 
-        live_by_id = {str(r.get("id", "")): r for r in live_list if r.get("id")}
-        live_by_name = {str(r.get("name", "")): r for r in live_list if r.get("name")}
+        # Web policies repeat ids and names across operating systems.
+        live_by_id = {
+            str(r.get("zcc_key") or r.get("id")): r
+            for r in live_list
+            if r.get("zcc_key") or r.get("id")
+        }
+        live_by_name = {
+            (r.get("device_type"), str(r.get("name"))): r for r in live_list if r.get("name")
+        }
 
         for item in snap_list:
             cfg = dict(item["raw_config"])
+            cfg.pop("zcc_key", None)
             name = item["name"] or cfg.get("name") or ""
+            name_key = (cfg.get("device_type"), name)
             zcc_id = item["zcc_id"]
 
             if rtype == "web_policy":
@@ -492,9 +504,9 @@ class ZCCSnapshotService:
 
             live_match = None
             if not cross_tenant:
-                live_match = live_by_id.get(zcc_id) or live_by_name.get(name)
+                live_match = live_by_id.get(zcc_id) or live_by_name.get(name_key)
             else:
-                live_match = live_by_name.get(name)
+                live_match = live_by_name.get(name_key)
 
             if live_match is None:
                 results.append(

@@ -10,11 +10,17 @@ All notable changes to this project will be documented in this file.
 
 - **Broader ZIA import** — 65 more resource types are imported and shown read-only in the ZIA tab. Run an import to populate them.
 - **Tenant comparison** — compare ZIA or ZPA configuration between two tenants and download the report.
+- **More ZCC views** — application profiles, company info, admin users, device cleanup and group entitlements are shown read-only in the ZCC tab.
 
 ### Changed
 
 - **Zscaler SDK** — `zscaler-sdk-python` is updated to 1.11.5.
 - **Dependency updates** — react-router-dom is updated to 7.18.7.
+
+### Fixed
+
+- **ZCC import coverage** — lists are read in full, app profiles for all five operating systems are kept (including each default policy), and previously dropped fields are retained. Run an import to refresh.
+- **ZCC import safety** — a partial or refused fetch no longer marks stored objects deleted.
 
 ---
 

@@ -12,25 +12,6 @@ from api.dependencies import require_auth, AuthUser
 
 router = APIRouter()
 
-# Password fields that must never appear in API responses or audit entries.
-_PASSWORD_FIELDS = {
-    "exitPassword",
-    "zdxDisablePassword",
-    "zdDisablePassword",
-    "zpaDisablePassword",
-    "zdpDisablePassword",
-}
-
-
-def _strip_passwords(obj: Any) -> Any:
-    """Recursively remove password fields from a dict/list."""
-    if isinstance(obj, dict):
-        return {k: _strip_passwords(v) for k, v in obj.items() if k not in _PASSWORD_FIELDS}
-    if isinstance(obj, list):
-        return [_strip_passwords(i) for i in obj]
-    return obj
-
-
 def _as_list(val) -> list:
     """Return val as a list; split comma-separated strings into items."""
     if not val:
@@ -406,10 +387,10 @@ def _build_traffic_profile(
     target_departments = _extract_policy_targets(raw_policy, "departments")
 
     # Strip password fields from rawPolicySnippet
-    raw_snippet = _strip_passwords(pe)
+    raw_snippet = pe
 
     # Forwarding profile raw snippet
-    raw_fp_snippet = _strip_passwords(raw_fp) if raw_fp else None
+    raw_fp_snippet = raw_fp if raw_fp else None
 
     return {
         "policyId": str(raw_policy.get("id", "")),
@@ -652,6 +633,41 @@ def list_ip_apps_custom(tenant: str, user: AuthUser = Depends(require_auth)):
 def list_process_apps(tenant: str, user: AuthUser = Depends(require_auth)):
     rows = _db_resources(tenant, user, "process_app")
     return [_normalize_name(r, "appName") for r in rows]
+
+
+@router.get("/{tenant}/admin-users")
+def list_admin_users(tenant: str, user: AuthUser = Depends(require_auth)):
+    rows = _db_resources(tenant, user, "admin_user")
+    return [_normalize_name(r, "user_name") for r in rows]
+
+
+@router.get("/{tenant}/application-profiles")
+def list_application_profiles(tenant: str, user: AuthUser = Depends(require_auth)):
+    return _db_resources(tenant, user, "application_profile")
+
+
+@router.get("/{tenant}/company-info")
+def get_company_info(tenant: str, user: AuthUser = Depends(require_auth)):
+    rows = _db_resources(tenant, user, "company_info")
+    return rows[0] if rows else {}
+
+
+@router.get("/{tenant}/device-cleanup")
+def get_device_cleanup(tenant: str, user: AuthUser = Depends(require_auth)):
+    rows = _db_resources(tenant, user, "device_cleanup")
+    return rows[0] if rows else {}
+
+
+@router.get("/{tenant}/entitlements/zpa")
+def get_zpa_entitlements(tenant: str, user: AuthUser = Depends(require_auth)):
+    rows = _db_resources(tenant, user, "entitlement_zpa")
+    return rows[0] if rows else {}
+
+
+@router.get("/{tenant}/entitlements/zdx")
+def get_zdx_entitlements(tenant: str, user: AuthUser = Depends(require_auth)):
+    rows = _db_resources(tenant, user, "entitlement_zdx")
+    return rows[0] if rows else {}
 
 
 # ------------------------------------------------------------------

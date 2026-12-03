@@ -155,6 +155,12 @@ import {
   listAdminRoles,
   listFailOpenPolicies,
   getWebPrivacy,
+  listAdminUsers as listZccAdminUsers,
+  listApplicationProfiles,
+  getCompanyInfo,
+  getDeviceCleanup,
+  getZpaEntitlements,
+  getZdxEntitlements,
   listIpAppsPredefined,
   listIpAppsCustom,
   listProcessApps,
@@ -177,6 +183,7 @@ import {
   ZccWebPrivacy,
   ZccIpApp,
   ZccProcessApp,
+  ZccRecord,
   TrafficProfile,
   TunnelMode,
   ZccSnapshot,
@@ -5574,6 +5581,76 @@ function ZccReadOnlySection<T extends { id?: string; name?: string }>({
   );
 }
 
+const zccCell = (v: unknown): ReactNode => {
+  if (v === null || v === undefined || v === "") return <span className="text-gray-400">-</span>;
+  if (typeof v === "object") {
+    return <pre className="font-mono text-xs whitespace-pre-wrap break-all">{JSON.stringify(v, null, 2)}</pre>;
+  }
+  return String(v);
+};
+
+// One row per object, with the full imported record on demand.
+function ZccRecordListSection({ queryKey, queryFn, isOpen, emptyMessage, nameKeys }: {
+  queryKey: unknown[];
+  queryFn: () => Promise<ZccRecord[]>;
+  isOpen: boolean;
+  emptyMessage: string;
+  nameKeys: string[];
+}) {
+  const { data, isLoading, error } = useQuery({ queryKey, queryFn, enabled: isOpen });
+  if (isLoading) return <LoadingSpinner />;
+  if (error) return <ErrorMessage message={error instanceof Error ? error.message : "Failed to load"} />;
+  if (!data) return null;
+  if (data.length === 0) return <p className="text-sm text-gray-400 px-3 py-4">{emptyMessage}</p>;
+  return (
+    <div className="divide-y divide-gray-100 bg-white text-sm">
+      {data.map((item, i) => (
+        <details key={String(item.zcc_key ?? item.id ?? i)} className="px-3 py-2">
+          <summary className="cursor-pointer text-gray-900">
+            {String(nameKeys.map((k) => item[k]).find(Boolean) ?? item.id ?? "-")}
+            {!!item.deviceType && <span className="text-gray-400 text-xs"> ({String(item.deviceType)})</span>}
+          </summary>
+          <div className="mt-2">{zccCell(item)}</div>
+        </details>
+      ))}
+    </div>
+  );
+}
+
+// Setting/value table for the single-object resources.
+function ZccSettingsSection({ queryKey, queryFn, isOpen, emptyMessage }: {
+  queryKey: unknown[];
+  queryFn: () => Promise<ZccRecord>;
+  isOpen: boolean;
+  emptyMessage: string;
+}) {
+  const { data, isLoading, error } = useQuery({ queryKey, queryFn, enabled: isOpen });
+  if (isLoading) return <LoadingSpinner />;
+  if (error) return <ErrorMessage message={error instanceof Error ? error.message : "Failed to load"} />;
+  const rows = Object.entries(data ?? {}).filter(([k]) => k !== "id" && k !== "name");
+  if (rows.length === 0) return <p className="text-sm text-gray-400 px-3 py-4">{emptyMessage}</p>;
+  return (
+    <div className="overflow-x-auto">
+      <table className="min-w-full divide-y divide-gray-200 text-sm">
+        <thead className="bg-gray-50">
+          <tr>
+            <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Setting</th>
+            <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Value</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-gray-100 bg-white">
+          {rows.map(([k, v]) => (
+            <tr key={k}>
+              <td className="px-3 py-2 text-gray-600 font-medium align-top">{k}</td>
+              <td className="px-3 py-2 text-gray-900">{zccCell(v)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 // ── ZID sections ──────────────────────────────────────────────────────────────
 
 function ZidUsersSection({ tenantName, isOpen }: { tenantName: string; isOpen: boolean }) {
@@ -8346,7 +8423,7 @@ function AppProfilesSection({
           </thead>
           <tbody className="divide-y divide-gray-100 bg-white">
             {data.map((policy: ZccWebPolicy, i: number) => {
-              const rowKey = String(policy.id ?? i);
+              const rowKey = String(policy.zcc_key ?? policy.id ?? i);
               const isExpanded = expandedId === rowKey;
 
               // Derived helpers from raw_config fields
@@ -8397,9 +8474,9 @@ function AppProfilesSection({
                         : <span className="text-gray-400 text-xs">-</span>}
                     </td>
                     <td className="px-3 py-2">
-                      {policy.id && (
+                      {(policy.zcc_key ?? policy.id) != null && (
                         <button
-                          onClick={() => setVisualizerPolicy({ id: String(policy.id), name: policy.name ?? String(policy.id) })}
+                          onClick={() => setVisualizerPolicy({ id: String(policy.zcc_key ?? policy.id), name: policy.name ?? String(policy.id) })}
                           className="text-xs text-zs-600 hover:text-zs-800 underline underline-offset-2 transition-colors"
                         >
                           Visualize Traffic Profile
@@ -8512,6 +8589,11 @@ function AppProfilesSection({
                             </div>
                           )}
 
+
+                          <details>
+                            <summary className="cursor-pointer text-gray-500 font-medium">Full policy record (includes policy token and passwords)</summary>
+                            <div className="mt-2">{zccCell(policy)}</div>
+                          </details>
                         </div>
                       </td>
                     </tr>
@@ -8578,6 +8660,15 @@ function ZccTab({
         <Accordion title="App Profiles (Web Policies)" isOpen={!!open.webPolicies} onToggle={() => toggle("webPolicies")}>
           <AppProfilesSection tenantName={tenant.name} isOpen={!!open.webPolicies} />
         </Accordion>
+        <Accordion title="Application Profiles" isOpen={!!open.applicationProfiles} onToggle={() => toggle("applicationProfiles")}>
+          <ZccRecordListSection
+            queryKey={["zcc-application-profiles", tenant.name]}
+            queryFn={() => listApplicationProfiles(tenant.name)}
+            isOpen={!!open.applicationProfiles}
+            emptyMessage="No application profiles imported"
+            nameKeys={["name", "policyName"]}
+          />
+        </Accordion>
         <Accordion title="Bypass App Services" isOpen={!!open.webAppServices} onToggle={() => toggle("webAppServices")}>
           <ZccReadOnlySection<ZccWebAppService>
             queryKey={["zcc-web-app-services", tenant.name]}
@@ -8620,6 +8711,47 @@ function ZccTab({
             queryFn={() => listAdminRoles(tenant.name)}
             isOpen={!!open.adminRoles}
             emptyMessage="No admin roles"
+          />
+        </Accordion>
+        <Accordion title="Company Info" isOpen={!!open.companyInfo} onToggle={() => toggle("companyInfo")}>
+          <ZccSettingsSection
+            queryKey={["zcc-company-info", tenant.name]}
+            queryFn={() => getCompanyInfo(tenant.name)}
+            isOpen={!!open.companyInfo}
+            emptyMessage="No company info imported"
+          />
+        </Accordion>
+        <Accordion title="Admin Users" isOpen={!!open.zccAdminUsers} onToggle={() => toggle("zccAdminUsers")}>
+          <ZccRecordListSection
+            queryKey={["zcc-admin-users", tenant.name]}
+            queryFn={() => listZccAdminUsers(tenant.name)}
+            isOpen={!!open.zccAdminUsers}
+            emptyMessage="No admin users imported"
+            nameKeys={["user_name", "name"]}
+          />
+        </Accordion>
+        <Accordion title="Device Cleanup" isOpen={!!open.deviceCleanup} onToggle={() => toggle("deviceCleanup")}>
+          <ZccSettingsSection
+            queryKey={["zcc-device-cleanup", tenant.name]}
+            queryFn={() => getDeviceCleanup(tenant.name)}
+            isOpen={!!open.deviceCleanup}
+            emptyMessage="No device cleanup settings imported"
+          />
+        </Accordion>
+        <Accordion title="ZPA Group Entitlements" isOpen={!!open.zpaEntitlements} onToggle={() => toggle("zpaEntitlements")}>
+          <ZccSettingsSection
+            queryKey={["zcc-entitlement-zpa", tenant.name]}
+            queryFn={() => getZpaEntitlements(tenant.name)}
+            isOpen={!!open.zpaEntitlements}
+            emptyMessage="No ZPA entitlements imported"
+          />
+        </Accordion>
+        <Accordion title="ZDX Group Entitlements" isOpen={!!open.zdxEntitlements} onToggle={() => toggle("zdxEntitlements")}>
+          <ZccSettingsSection
+            queryKey={["zcc-entitlement-zdx", tenant.name]}
+            queryFn={() => getZdxEntitlements(tenant.name)}
+            isOpen={!!open.zdxEntitlements}
+            emptyMessage="No ZDX entitlements imported"
           />
         </Accordion>
         <Accordion title="Fail Open Policy" isOpen={!!open.failOpenPolicy} onToggle={() => toggle("failOpenPolicy")}>
@@ -8994,12 +9126,12 @@ function ZccFailOpenPolicySection({ tenantName, isOpen }: { tenantName: string; 
   if (error) return <ErrorMessage message={error instanceof Error ? error.message : "Failed to load"} />;
   if (!data || data.length === 0) return <p className="text-sm text-gray-400 px-3 py-4">No fail open policy configured</p>;
   const p = data[0];
-  const rows: [string, string][] = [
+  const rows: [string, unknown][] = [
     ["Fail Open Enabled", (p as Record<string, unknown>)["enable_fail_open"] ? "Yes" : "No"],
     ["Active", p.active ? "Yes" : "No"],
     ...(Object.entries(p)
       .filter(([k]) => !["id", "name", "enable_fail_open", "active"].includes(k))
-      .map(([k, v]): [string, string] => [k, String(v ?? "-")])),
+      .map(([k, v]): [string, unknown] => [k, v])),
   ];
   return (
     <div className="overflow-x-auto">
@@ -9014,7 +9146,7 @@ function ZccFailOpenPolicySection({ tenantName, isOpen }: { tenantName: string; 
           {rows.map(([k, v]) => (
             <tr key={k}>
               <td className="px-3 py-2 text-gray-600 font-medium">{k}</td>
-              <td className="px-3 py-2 text-gray-900">{v}</td>
+              <td className="px-3 py-2 text-gray-900">{zccCell(v)}</td>
             </tr>
           ))}
         </tbody>
@@ -9046,7 +9178,7 @@ function ZccWebPrivacySection({ tenantName, isOpen }: { tenantName: string; isOp
           {rows.map(([k, v]) => (
             <tr key={k}>
               <td className="px-3 py-2 text-gray-600 font-medium">{k}</td>
-              <td className="px-3 py-2 text-gray-900">{String(v ?? "-")}</td>
+              <td className="px-3 py-2 text-gray-900">{zccCell(v)}</td>
             </tr>
           ))}
         </tbody>
