@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - **Zscaler SDK** — `zscaler-sdk-python` is updated to 1.11.5.
+- **Dependency updates** — react-router-dom is updated to 7.18.7.
 
 ---
 
