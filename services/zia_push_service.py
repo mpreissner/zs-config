@@ -42,6 +42,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
+from services.zia_extra_resources import IMPORT_ONLY_TYPES
 from services.zia_import_service import (
     SETTINGS_METADATA_FIELDS,
     SETTINGS_SINGLETONS,
@@ -210,6 +211,8 @@ SKIP_TYPES: set = {
     "vpn_credential",
     "gre_tunnel",
     "sublocation",
+    # Imported for visibility and comparison; no push path exists for these.
+    *IMPORT_ONLY_TYPES,
 }
 
 # Specific resource names that are system-managed and must never be pushed,

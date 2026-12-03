@@ -22,6 +22,7 @@ from typing import Callable, List, Optional
 from db.database import get_session
 from db.models import SyncLog, TenantConfig, ZIAResource
 from services import audit_service
+from services.zia_extra_resources import EXTRA_BY_TYPE, EXTRA_RESOURCES, fetch_extra
 
 
 @dataclass
@@ -123,6 +124,8 @@ RESOURCE_DEFINITIONS: List[ResourceDef] = [
     ResourceDef("pac_file", "list_pac_files", id_field="id", name_field="name"),
     # Org info singleton — stored so domain dropdown doesn't require a live API call.
     ResourceDef("org_info", "list_org_info", id_field="id", name_field="name"),
+    # Import-only types, fetched through services/zia_extra_resources.py.
+    *(ResourceDef(r.resource_type, "") for r in EXTRA_RESOURCES),
 ]
 
 
@@ -147,6 +150,11 @@ SETTINGS_SINGLETONS: frozenset = frozenset(
 # Wrapper fields added by the client so a singleton stores like a resource.  They
 # are not settings, and are never offered for selection or diffed as one.
 SETTINGS_METADATA_FIELDS: frozenset = frozenset({"id", "name", "access_control"})
+
+
+def _is_unavailable(exc: Exception) -> bool:
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    return status in (401, 403, 404) or "NOT_SUBSCRIBED" in str(exc)
 
 
 _META_KEYS = frozenset({"creation_time", "modified_time", "modified_by"})
@@ -215,6 +223,7 @@ class ZIAImportService:
         synced = updated = deleted = 0
         errors = []
         failed_types = set()
+        unavailable_types = set()
         newly_disabled = []
 
         for idx, defn in enumerate(all_defs, start=1):
@@ -226,7 +235,11 @@ class ZIAImportService:
             try:
                 records = self._fetch(defn)
             except Exception as exc:
-                if "401" in str(exc) or "NOT_SUBSCRIBED" in str(exc):
+                if defn.resource_type in EXTRA_BY_TYPE and _is_unavailable(exc):
+                    # Often an unlicensed feature or a narrow API role.  Retried
+                    # on every import rather than disabled for good.
+                    unavailable_types.add(defn.resource_type)
+                elif "401" in str(exc) or "NOT_SUBSCRIBED" in str(exc):
                     self._disable_resource_type(defn.resource_type)
                     disabled_types.add(defn.resource_type)
                     newly_disabled.append(defn.resource_type)
@@ -254,10 +267,17 @@ class ZIAImportService:
                 progress_callback(defn.resource_type, idx, total)
 
         # A type whose fetch failed was not seen at all, so its rows are left alone.
-        deleted = self._mark_deleted(resource_types, run_start, skip_types=failed_types)
+        deleted = self._mark_deleted(
+            resource_types, run_start, skip_types=failed_types | unavailable_types
+        )
+        self._record_unavailable(
+            attempted_types={d.resource_type for d in all_defs},
+            failed=failed_types,
+            unavailable=unavailable_types,
+        )
 
         all_skipped = sorted(disabled_types)
-        attempted = total - len(
+        attempted = total - len(unavailable_types) - len(
             [
                 d
                 for d in all_defs
@@ -278,7 +298,12 @@ class ZIAImportService:
             sync.resources_updated = updated
             sync.resources_deleted = deleted
             sync.error_message = "\n".join(errors) if errors else None
-            sync.details = {"skipped_na": all_skipped} if all_skipped else None
+            details = {}
+            if all_skipped:
+                details["skipped_na"] = all_skipped
+            if unavailable_types:
+                details["unavailable"] = sorted(unavailable_types)
+            sync.details = details or None
 
         for error_msg in errors:
             rtype = error_msg.split(":", 1)[0].strip()
@@ -329,6 +354,23 @@ class ZIAImportService:
                     disabled.append(resource_type)
                     tenant.zia_disabled_resources = disabled
 
+    def _record_unavailable(self, attempted_types: set, failed: set, unavailable: set) -> None:
+        """Remember which types hold no trustworthy data, so a comparison between
+        tenants does not read "never fetched" as "not configured".
+        """
+        with get_session() as session:
+            tenant = session.get(TenantConfig, self.tenant_id)
+            if not tenant:
+                return
+            state = {
+                k: v
+                for k, v in (tenant.zia_unavailable_resources or {}).items()
+                if k not in attempted_types
+            }
+            state.update({t: "unavailable" for t in unavailable})
+            state.update({t: "failed" for t in failed})
+            tenant.zia_unavailable_resources = state
+
     def clear_disabled_resource_types(self) -> None:
         with get_session() as session:
             tenant = session.get(TenantConfig, self.tenant_id)
@@ -336,6 +378,8 @@ class ZIAImportService:
                 tenant.zia_disabled_resources = []
 
     def _fetch(self, defn: ResourceDef) -> list:
+        if defn.resource_type in EXTRA_BY_TYPE:
+            return fetch_extra(self.client, EXTRA_BY_TYPE[defn.resource_type])
         method = getattr(self.client, defn.list_method)
         result = method(**defn.list_args) if defn.list_args else method()
         return result or []
