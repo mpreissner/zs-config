@@ -792,3 +792,20 @@ export interface SubCloudsResult {
 
 export const fetchSubClouds = (tenant: string): Promise<SubCloudsResult> =>
   apiFetch<SubCloudsResult>(`${base(tenant)}/sub-clouds`);
+
+export interface ImportedResource {
+  id: string;
+  name: string | null;
+  config: Record<string, unknown>;
+}
+
+export interface ImportedResources {
+  status: "unavailable" | "failed" | null;
+  items: ImportedResource[];
+}
+
+export const fetchImportedResources = (
+  tenant: string,
+  resourceType: string
+): Promise<ImportedResources> =>
+  apiFetch<ImportedResources>(`${base(tenant)}/imported/${resourceType}`);

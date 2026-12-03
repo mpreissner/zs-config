@@ -205,6 +205,7 @@ import { cancelJob, fetchActiveImportJob } from "../api/jobs";
 import LoadingSpinner from "../components/LoadingSpinner";
 import ErrorMessage from "../components/ErrorMessage";
 import Accordion from "../components/Accordion";
+import ImportedAccordions, { IMPORTED_FAMILIES } from "../components/ImportedResources";
 import CopyButton from "../components/CopyButton";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { useActiveTenant } from "../context/ActiveTenantContext";
@@ -6008,8 +6009,10 @@ function ImportProductModal({
   const isDone = jobStatus === "done";
 
   useEffect(() => {
-    if (isDone) qc.invalidateQueries({ queryKey: ["tenant", tenant.id] });
-  }, [isDone, qc, tenant.id]);
+    if (!isDone) return;
+    qc.invalidateQueries({ queryKey: ["tenant", tenant.id] });
+    qc.invalidateQueries({ queryKey: ["zia-imported", tenant.name] });
+  }, [isDone, qc, tenant.id, tenant.name]);
 
   const err = mutErr ?? streamError;
 
@@ -6645,6 +6648,7 @@ function ZiaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="URL & Cloud App Control Advanced Settings" isOpen={!!open.cloudAppAdvanced} onToggle={() => toggle("cloudAppAdvanced")}>
           <CloudAppAdvancedSettingsSection tenantName={tenant.name} isOpen={!!open.cloudAppAdvanced} />
         </Accordion>
+        <ImportedAccordions tenantName={tenant.name} families={IMPORTED_FAMILIES.webFilter} />
       </SectionGroup>
 
       {/* Traffic Forwarding */}
@@ -6655,6 +6659,7 @@ function ZiaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="PAC Files" isOpen={!!open.pacFiles} onToggle={() => toggle("pacFiles")}>
           <PacFilesSection tenantName={tenant.name} isOpen={!!open.pacFiles} />
         </Accordion>
+        <ImportedAccordions tenantName={tenant.name} families={IMPORTED_FAMILIES.trafficFwd} />
       </SectionGroup>
 
       {/* Network Security */}
@@ -6674,6 +6679,12 @@ function ZiaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="IPS Rules" isOpen={!!open.ipsRules} onToggle={() => toggle("ipsRules")}>
           <FirewallIpsRulesSection tenantName={tenant.name} isOpen={!!open.ipsRules} />
         </Accordion>
+        <ImportedAccordions tenantName={tenant.name} families={IMPORTED_FAMILIES.networkSec} />
+      </SectionGroup>
+
+      {/* Threat Protection */}
+      <SectionGroup title="Threat Protection" isOpen={!!groups.threat} onToggle={() => toggleGroup("threat")}>
+        <ImportedAccordions tenantName={tenant.name} families={IMPORTED_FAMILIES.threat} />
       </SectionGroup>
 
       {/* Identity & Access */}
@@ -6690,10 +6701,11 @@ function ZiaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="Groups" isOpen={!!open.groups} onToggle={() => toggle("groups")}>
           <GroupsSection tenantName={tenant.name} isOpen={!!open.groups} />
         </Accordion>
+        <ImportedAccordions tenantName={tenant.name} families={IMPORTED_FAMILIES.identity} />
       </SectionGroup>
 
       {/* DLP */}
-      <SectionGroup title="DLP" isOpen={!!groups.dlp} onToggle={() => toggleGroup("dlp")}>
+      <SectionGroup title="DLP & CASB" isOpen={!!groups.dlp} onToggle={() => toggleGroup("dlp")}>
         <Accordion title="DLP Engines" isOpen={!!open.dlpEngines} onToggle={() => toggle("dlpEngines")}>
           <DlpEnginesSection tenantName={tenant.name} isOpen={!!open.dlpEngines} />
         </Accordion>
@@ -6703,6 +6715,12 @@ function ZiaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="DLP Web Rules" isOpen={!!open.dlpWebRules} onToggle={() => toggle("dlpWebRules")}>
           <DlpWebRulesSection tenantName={tenant.name} isOpen={!!open.dlpWebRules} />
         </Accordion>
+        <ImportedAccordions tenantName={tenant.name} families={IMPORTED_FAMILIES.dlp} />
+      </SectionGroup>
+
+      {/* Administration */}
+      <SectionGroup title="Administration" isOpen={!!groups.admin} onToggle={() => toggleGroup("admin")}>
+        <ImportedAccordions tenantName={tenant.name} families={IMPORTED_FAMILIES.administration} />
       </SectionGroup>
 
       {/* Config Snapshots */}

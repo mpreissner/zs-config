@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **Broader ZIA import** — 65 more resource types are imported and shown read-only in the ZIA tab. Run an import to populate them.
+- **Tenant comparison** — compare ZIA configuration between two tenants and download the report.
+
+### Changed
+
+- **Zscaler SDK** — `zscaler-sdk-python` is updated to 1.11.5.
+
+---
+
 ## [3.6.4] - 2026-10-30
 
 A security maintenance release, with build and CI plumbing.
