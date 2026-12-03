@@ -232,7 +232,9 @@ def _order_diffs(pairs: list) -> List[dict]:
     ]
 
 
-def compare_type(resource_type: str, side_a: list, side_b: list) -> dict:
+def compare_type(
+    resource_type: str, side_a: list, side_b: list, singletons: frozenset = SINGLETON_TYPES
+) -> dict:
     """Match one resource type's prepared objects from both tenants."""
     result = {
         "type": resource_type,
@@ -255,7 +257,7 @@ def compare_type(resource_type: str, side_a: list, side_b: list) -> dict:
                 rest_b.remove(found)
                 pairs.append((obj, found))
 
-    if resource_type in SINGLETON_TYPES:
+    if resource_type in singletons:
         take(lambda x, y: True)
     else:
         # Same hash and same name first, so duplicates pair with their namesake.

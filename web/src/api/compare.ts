@@ -48,13 +48,22 @@ export interface CompareResult {
   not_compared: { type: string; a: string | null; b: string | null }[];
 }
 
+export type CompareProduct = "zia" | "zpa";
+
 const query = (a: number, b: number) => `tenant_a=${a}&tenant_b=${b}`;
 
-export const fetchZiaComparison = (a: number, b: number): Promise<CompareResult> =>
-  apiFetch<CompareResult>(`/api/v1/compare/zia?${query(a, b)}`);
+export const fetchComparison = (
+  product: CompareProduct,
+  a: number,
+  b: number
+): Promise<CompareResult> => apiFetch<CompareResult>(`/api/v1/compare/${product}?${query(a, b)}`);
 
-export async function downloadZiaComparisonReport(a: number, b: number): Promise<void> {
-  const res = await fetch(`/api/v1/compare/zia/report?${query(a, b)}`, {
+export async function downloadComparisonReport(
+  product: CompareProduct,
+  a: number,
+  b: number
+): Promise<void> {
+  const res = await fetch(`/api/v1/compare/${product}/report?${query(a, b)}`, {
     headers: getAuthHeaders(),
     credentials: "include",
   });
@@ -63,7 +72,7 @@ export async function downloadZiaComparisonReport(a: number, b: number): Promise
   const url = URL.createObjectURL(await res.blob());
   const link = document.createElement("a");
   link.href = url;
-  link.download = filename ?? "zia-compare.html";
+  link.download = filename ?? `${product}-compare.html`;
   link.click();
   URL.revokeObjectURL(url);
 }
