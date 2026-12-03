@@ -190,12 +190,7 @@ import {
   ZccDiffEntry,
   ZccRestoreResponse,
 } from "../api/zcc";
-import {
-  searchDevices as searchZdxDevices,
-  lookupUsers as lookupZdxUsers,
-  ZdxDevice,
-  ZdxUser,
-} from "../api/zdx";
+import ZdxTab from "../components/zdx/ZdxTab";
 import {
   listUsers as listZidUsers,
   listGroups as listZidGroups,
@@ -5129,149 +5124,6 @@ function IdentitySection({ tenantName, isOpen }: { tenantName: string; isOpen: b
   );
 }
 
-// ── ZDX sections ──────────────────────────────────────────────────────────────
-
-function ZdxDeviceSearchSection({ tenantName, isOpen }: { tenantName: string; isOpen: boolean }) {
-  const [query, setQuery] = useState("");
-  const [hours, setHours] = useState(2);
-  const [submitted, setSubmitted] = useState(false);
-
-  const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ["zdx-devices", tenantName, query, hours],
-    queryFn: () => searchZdxDevices(tenantName, query || undefined, hours),
-    enabled: isOpen && submitted,
-  });
-
-  function handleSearch(e: React.FormEvent) {
-    e.preventDefault();
-    setSubmitted(true);
-    refetch();
-  }
-
-  if (!isOpen) return null;
-
-  return (
-    <div className="space-y-4">
-      <form onSubmit={handleSearch} className="flex items-end gap-3 flex-wrap">
-        <div>
-          <label className="block text-xs font-medium text-gray-600 mb-1">Search query</label>
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Device name or user..."
-            className="border border-gray-300 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-zs-500"
-          />
-        </div>
-        <div>
-          <label className="block text-xs font-medium text-gray-600 mb-1">Time range (hours)</label>
-          <select
-            value={hours}
-            onChange={(e) => setHours(Number(e.target.value))}
-            className="border border-gray-300 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-zs-500"
-          >
-            {[1, 2, 6, 12, 24, 48].map((h) => (
-              <option key={h} value={h}>{h}h</option>
-            ))}
-          </select>
-        </div>
-        <button
-          type="submit"
-          className="px-3 py-1.5 text-xs rounded-md bg-zs-500 hover:bg-zs-600 text-white"
-        >
-          Search
-        </button>
-      </form>
-      {isLoading && <LoadingSpinner />}
-      {error && <ErrorMessage message={error instanceof Error ? error.message : "Search failed"} />}
-      {data && (
-        <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-gray-200 text-sm">
-            <thead className="bg-gray-50">
-              <tr>
-                <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">ID</th>
-                <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Name</th>
-                <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">User</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100 bg-white">
-              {data.map((d: ZdxDevice, i: number) => (
-                <tr key={d.id ?? i}>
-                  <td className="px-3 py-2 font-mono text-xs text-gray-500">{d.id ?? "-"}</td>
-                  <td className="px-3 py-2 text-gray-900">{d.name ?? "-"}</td>
-                  <td className="px-3 py-2 text-gray-600">{d.user ?? "-"}</td>
-                </tr>
-              ))}
-              {data.length === 0 && (
-                <tr><td colSpan={3} className="px-3 py-4 text-center text-gray-400">No results</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function ZdxUserLookupSection({ tenantName, isOpen }: { tenantName: string; isOpen: boolean }) {
-  const [query, setQuery] = useState("");
-  const [submitted, setSubmitted] = useState(false);
-
-  const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ["zdx-users", tenantName, query],
-    queryFn: () => lookupZdxUsers(tenantName, query || undefined),
-    enabled: isOpen && submitted,
-  });
-
-  function handleSearch(e: React.FormEvent) {
-    e.preventDefault();
-    setSubmitted(true);
-    refetch();
-  }
-
-  if (!isOpen) return null;
-
-  return (
-    <div className="space-y-4">
-      <form onSubmit={handleSearch} className="flex items-end gap-3">
-        <div className="flex-1">
-          <label className="block text-xs font-medium text-gray-600 mb-1">Search users</label>
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Username or email..."
-            className="w-full border border-gray-300 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-zs-500"
-          />
-        </div>
-        <button
-          type="submit"
-          className="px-3 py-1.5 text-xs rounded-md bg-zs-500 hover:bg-zs-600 text-white"
-        >
-          Search
-        </button>
-      </form>
-      {isLoading && <LoadingSpinner />}
-      {error && <ErrorMessage message={error instanceof Error ? error.message : "Lookup failed"} />}
-      {data && (
-        <ul className="divide-y divide-gray-100 border border-gray-200 rounded-md">
-          {data.map((u: ZdxUser, i: number) => (
-            <li key={u.id ?? i} className="px-3 py-2 text-sm">
-              <span className="font-medium text-gray-900">{u.name ?? u.email ?? u.id ?? "Unknown"}</span>
-              {u.email && u.name && (
-                <span className="ml-2 text-gray-500 font-mono text-xs">{u.email}</span>
-              )}
-            </li>
-          ))}
-          {data.length === 0 && (
-            <li className="px-3 py-4 text-center text-gray-400 text-sm">No results</li>
-          )}
-        </ul>
-      )}
-    </div>
-  );
-}
-
 // ── ZCC sections ──────────────────────────────────────────────────────────────
 
 const OS_TYPE_LABELS: Record<number, string> = {
@@ -7200,31 +7052,6 @@ function ZpaTab({ tenant }: { tenant: Tenant }) {
       {/* Terraform Export */}
       <SectionGroup title="Terraform Export" isOpen={!!groups.terraform} onToggle={() => toggleGroup("terraform")}>
         <TerraformExportPanel tenant={tenant} product="zpa" />
-      </SectionGroup>
-    </div>
-  );
-}
-
-function ZdxTab({ tenant }: { tenant: Tenant }) {
-  const [groups, setGroups] = useState<Record<string, boolean>>({});
-  const [open, setOpen] = useState<Record<string, boolean>>({});
-  function toggleGroup(key: string) { setGroups((prev) => ({ ...prev, [key]: !prev[key] })); }
-  function toggle(key: string) { setOpen((prev) => ({ ...prev, [key]: !prev[key] })); }
-
-  return (
-    <div className="space-y-3">
-      {/* Devices */}
-      <SectionGroup title="Devices" isOpen={!!groups.devices} onToggle={() => toggleGroup("devices")}>
-        <Accordion title="Device Search" isOpen={!!open.deviceSearch} onToggle={() => toggle("deviceSearch")}>
-          <ZdxDeviceSearchSection tenantName={tenant.name} isOpen={!!open.deviceSearch} />
-        </Accordion>
-      </SectionGroup>
-
-      {/* Users */}
-      <SectionGroup title="Users" isOpen={!!groups.users} onToggle={() => toggleGroup("users")}>
-        <Accordion title="User Lookup" isOpen={!!open.userLookup} onToggle={() => toggle("userLookup")}>
-          <ZdxUserLookupSection tenantName={tenant.name} isOpen={!!open.userLookup} />
-        </Accordion>
       </SectionGroup>
     </div>
   );

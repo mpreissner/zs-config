@@ -141,6 +141,10 @@ def _device_health_menu(client, tenant):
 
     health = summary.get("health") or {}
     events = summary.get("events") or []
+    for section, message in (summary.get("errors") or {}).items():
+        console.print(f"[yellow]⚠ {section} unavailable: {message}[/yellow]")
+    if summary.get("errors"):
+        questionary.press_any_key_to_continue("Press any key to continue...").ask()
 
     lines = []
 
@@ -452,8 +456,8 @@ def _list_deep_traces(client, tenant, hours: int):
     table.add_column("App")
 
     for t in traces:
-        trace_id = str(t.get("id") or t.get("traceId") or "—")
-        session = t.get("sessionName") or t.get("name") or "—"
+        trace_id = str(t.get("trace_id") or t.get("id") or "—")
+        session = (t.get("trace_details") or {}).get("session_name") or "—"
         status = t.get("status") or "—"
         created = str(t.get("createdAt") or t.get("startTime") or "—")
         app = t.get("appName") or t.get("app") or "—"
@@ -509,7 +513,7 @@ def _start_deep_trace(client, tenant, hours: int):
             questionary.press_any_key_to_continue("Press any key to continue...").ask()
             return
 
-    trace_id = result.get("id") or result.get("traceId") or "?"
+    trace_id = result.get("trace_id") or result.get("id") or "?"
     console.print(f"[green]✓ Deep trace started — ID: {trace_id}[/green]")
 
     from services import audit_service
@@ -560,8 +564,8 @@ def _pick_trace(client, device_id: str, device_name: str) -> Optional[dict]:
 
     choices = [
         questionary.Choice(
-            f"{t.get('sessionName') or t.get('name') or 'trace'} "
-            f"[{t.get('status') or '?'}] (ID: {t.get('id') or t.get('traceId') or '?'})",
+            f"{(t.get('trace_details') or {}).get('session_name') or 'trace'} "
+            f"[{t.get('status') or '?'}] (ID: {t.get('trace_id') or t.get('id') or '?'})",
             value=t,
         )
         for t in traces
@@ -582,7 +586,7 @@ def _view_deep_trace(client, tenant, hours: int):
         questionary.press_any_key_to_continue("Press any key to continue...").ask()
         return
 
-    trace_id = str(trace.get("id") or trace.get("traceId") or "")
+    trace_id = str(trace.get("trace_id") or trace.get("id") or "")
 
     with console.status("Fetching trace details..."):
         try:
@@ -614,8 +618,8 @@ def _stop_deep_trace(client, tenant, hours: int):
         questionary.press_any_key_to_continue("Press any key to continue...").ask()
         return
 
-    trace_id = str(trace.get("id") or trace.get("traceId") or "")
-    session_name = trace.get("sessionName") or trace.get("name") or trace_id
+    trace_id = str(trace.get("trace_id") or trace.get("id") or "")
+    session_name = (trace.get("trace_details") or {}).get("session_name") or trace_id
 
     confirmed = questionary.confirm(
         f"Stop trace '{session_name}' (ID: {trace_id})?", default=True
