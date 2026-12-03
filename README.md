@@ -157,7 +157,7 @@ An area your tenant is not subscribed to, or has not configured, is labeled as u
 App Connectors, Service Edges, Application Segments, Segment Groups, Browser Access Certificates, PRA Portals
 
 **ZDX — Digital Experience**
-Device Search (health metrics), User Lookup (ZDX score, device count)
+Device Search and detail (health, events, applications, web probes, cloud path, deep traces), User Lookup, Application Scores, Alerts, Software Inventory. Live data; how far back you can look depends on your ZDX subscription.
 
 **ZCC — Client Connector**
 All Devices (list/search/OTP), Trusted Networks, Forwarding Profiles, App Profiles, Application Profiles, Bypass App Services, IP and Process Apps, Company Info, Admin Users and Roles, Device Cleanup, Group Entitlements, Fail Open, Web Privacy, Config Snapshots
