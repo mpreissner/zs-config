@@ -152,9 +152,18 @@ SETTINGS_SINGLETONS: frozenset = frozenset(
 SETTINGS_METADATA_FIELDS: frozenset = frozenset({"id", "name", "access_control"})
 
 
+# A feature the tenant lacks or has not set up also answers with 400 or 409.
+_UNAVAILABLE_MARKERS = (
+    "NOT_SUBSCRIBED",
+    "is not enabled for your org",
+    "have not been configured",
+)
+
+
 def _is_unavailable(exc: Exception) -> bool:
     status = getattr(getattr(exc, "response", None), "status_code", None)
-    return status in (401, 403, 404) or "NOT_SUBSCRIBED" in str(exc)
+    message = str(exc)
+    return status in (401, 403, 404) or any(marker in message for marker in _UNAVAILABLE_MARKERS)
 
 
 _META_KEYS = frozenset({"creation_time", "modified_time", "modified_by"})
@@ -274,6 +283,7 @@ class ZIAImportService:
             attempted_types={d.resource_type for d in all_defs},
             failed=failed_types,
             unavailable=unavailable_types,
+            full_import=resource_types is None,
         )
 
         all_skipped = sorted(disabled_types)
@@ -354,13 +364,16 @@ class ZIAImportService:
                     disabled.append(resource_type)
                     tenant.zia_disabled_resources = disabled
 
-    def _record_unavailable(self, attempted_types: set, failed: set, unavailable: set) -> None:
+    def _record_unavailable(
+        self, attempted_types: set, failed: set, unavailable: set, full_import: bool
+    ) -> None:
         """Remember which types hold no trustworthy data, so a comparison between
         tenants does not read "never fetched" as "not configured".
         """
         with get_session() as session:
             tenant = session.get(TenantConfig, self.tenant_id)
-            if not tenant:
+            # NULL means no full import has run yet; a targeted one must not clear that.
+            if not tenant or (tenant.zia_unavailable_resources is None and not full_import):
                 return
             state = {
                 k: v
