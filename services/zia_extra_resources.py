@@ -182,3 +182,38 @@ def fetch_extra(client, spec: ExtraResource) -> list:
         data = client.zia_get_all(path) if spec.paged else client.zia_get(path)
         records = [_identify(item) for item in _as_records(data)]
     return redact(records)
+
+
+def list_imported(tenant_id: int, resource_type: str) -> dict:
+    """Return the imported records of one type, plus why there may be none."""
+    from sqlalchemy import select
+
+    from db.database import get_session
+    from db.models import TenantConfig, ZIAResource
+    from services import audit_service
+
+    with get_session() as session:
+        tenant = session.get(TenantConfig, tenant_id)
+        status = (tenant.zia_unavailable_resources or {}).get(resource_type) if tenant else None
+        rows = session.execute(
+            select(ZIAResource)
+            .where(
+                ZIAResource.tenant_id == tenant_id,
+                ZIAResource.resource_type == resource_type,
+                ZIAResource.is_deleted == False,  # noqa: E712
+                ZIAResource.candidate_status == None,  # noqa: E711
+            )
+            .order_by(ZIAResource.name)
+        ).scalars().all()
+        items = [{"id": r.zia_id, "name": r.name, "config": r.raw_config} for r in rows]
+
+    audit_service.log(
+        product="ZIA",
+        operation="list_imported",
+        action="READ",
+        status="SUCCESS",
+        tenant_id=tenant_id,
+        resource_type=resource_type,
+        details={"count": len(items), "source": "db"},
+    )
+    return {"status": status, "items": items}
