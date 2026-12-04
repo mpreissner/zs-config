@@ -825,7 +825,7 @@ def apply_template_to_tenant(
         snap_resources = tmpl.snapshot or {}
 
     client, tenant_name = _get_import_client(tenant_id)
-    job_id = store.create()
+    job_id = store.create(owner_id=user.user_id, tenant_ids=[tenant_id])
 
     def run():
         service = ZIAPushService(client, tenant_id=tenant_id, full_clone=False)

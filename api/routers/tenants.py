@@ -396,7 +396,9 @@ def import_zia(tenant_id: int, user: AuthUser = Depends(require_auth)):
     # Build the client first: it raises for an unknown tenant, and we must not
     # register a job that never runs (it would block imports until it expires).
     client, tenant_name = _get_import_client(tenant_id)
-    job_id, created = store.create_unique(import_job_key(tenant_id, "ZIA"))
+    job_id, created = store.create_unique(
+        import_job_key(tenant_id, "ZIA"), owner_id=user.user_id, tenant_ids=[tenant_id], admin_ok=True
+    )
     if not created:
         return {"job_id": job_id, "already_running": True}
 
@@ -497,7 +499,9 @@ def import_zpa(tenant_id: int, user: AuthUser = Depends(require_auth)):
 
     auth = ZscalerAuth(zidentity, client_id, secret, govcloud=govcloud, gov_tier=gov_tier)
     zpa_client = ZPAClient(auth, customer_id, oneapi_base_url=oneapi)
-    job_id, created = store.create_unique(import_job_key(tenant_id, "ZPA"))
+    job_id, created = store.create_unique(
+        import_job_key(tenant_id, "ZPA"), owner_id=user.user_id, tenant_ids=[tenant_id], admin_ok=True
+    )
     if not created:
         return {"job_id": job_id, "already_running": True}
 
@@ -584,7 +588,9 @@ def import_zcc(tenant_id: int, user: AuthUser = Depends(require_auth)):
         # GovCloud tenant — nothing to import, so say so instead of starting a
         # job that can only fail.
         raise HTTPException(status_code=400, detail=str(exc))
-    job_id, created = store.create_unique(import_job_key(tenant_id, "ZCC"))
+    job_id, created = store.create_unique(
+        import_job_key(tenant_id, "ZCC"), owner_id=user.user_id, tenant_ids=[tenant_id], admin_ok=True
+    )
     if not created:
         return {"job_id": job_id, "already_running": True}
 
@@ -733,7 +739,7 @@ def preview_apply_snapshot(
         snap_resources = snap.snapshot["resources"]
 
     client, _tenant_name = _get_import_client(tenant_id)
-    job_id = store.create()
+    job_id = store.create(owner_id=user.user_id, tenant_ids=[tenant_id])
 
     def run():
         service = ZIAPushService(client, tenant_id=tenant_id)
@@ -821,7 +827,7 @@ def apply_snapshot(
         source_client, _ = _get_import_client(req.source_tenant_id)
 
     client, tenant_name = _get_import_client(tenant_id)
-    job_id = store.create()
+    job_id = store.create(owner_id=user.user_id, tenant_ids=[tenant_id])
 
     def run():
         service = ZIAPushService(client, tenant_id=tenant_id, full_clone=req.full_clone)

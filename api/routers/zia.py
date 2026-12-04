@@ -956,7 +956,7 @@ def preview_snapshot_restore(tenant: str, snapshot_id: int, user: AuthUser = Dep
 
     svc = _get_service(tenant, user)
     snap = _load_zia_snapshot(svc.tenant_id, snapshot_id)
-    job_id = store.create()
+    job_id = store.create(owner_id=user.user_id, tenant_ids=[svc.tenant_id])
 
     def run():
         try:
@@ -1041,7 +1041,7 @@ def restore_snapshot(
     body = body or SnapshotRestoreRequest()
     svc = _get_service(tenant, user)
     snap = _load_zia_snapshot(svc.tenant_id, snapshot_id)
-    job_id = store.create()
+    job_id = store.create(owner_id=user.user_id, tenant_ids=[svc.tenant_id])
 
     def run():
         service = ZIAPushService(svc.client, tenant_id=svc.tenant_id)

@@ -133,7 +133,7 @@ def letsencrypt_verify(body: LetsEncryptConfig, _: AuthUser = Depends(require_ad
 
 
 @router.post("/api/v1/system/ssl/letsencrypt/issue", tags=["System"])
-def letsencrypt_issue(body: LetsEncryptConfig, _: AuthUser = Depends(require_admin)) -> dict:
+def letsencrypt_issue(body: LetsEncryptConfig, user: AuthUser = Depends(require_admin)) -> dict:
     """Start an issuance in the background; progress streams over /api/v1/jobs."""
     _require_container_mode()
     from services import acme_service
@@ -146,7 +146,7 @@ def letsencrypt_issue(body: LetsEncryptConfig, _: AuthUser = Depends(require_adm
     except acme_service.AcmeError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-    job_id, created = store.create_unique("ssl:letsencrypt")
+    job_id, created = store.create_unique("ssl:letsencrypt", owner_id=user.user_id, admin_ok=True)
     if not created:
         return {"job_id": job_id, "already_running": True}
 

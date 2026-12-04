@@ -325,7 +325,7 @@ def start_github_login(user: AuthUser = Depends(require_plugin_admin)):
     if error:
         raise HTTPException(status_code=502, detail=error)
 
-    job_id, created = store.create_unique("plugin:github-login")
+    job_id, created = store.create_unique("plugin:github-login", owner_id=user.user_id, admin_ok=True)
     if not created:
         # A login is already polling; that one still holds a live code.
         return {"job_id": job_id, "already_running": True}
@@ -522,7 +522,7 @@ def install(body: InstallRequest, user: AuthUser = Depends(require_plugin_admin)
 
     install_url, label = _resolve_install_url(body)
 
-    job_id, created = store.create_unique(_PIP_JOB_KEY)
+    job_id, created = store.create_unique(_PIP_JOB_KEY, owner_id=user.user_id, admin_ok=True)
     if not created:
         return {"job_id": job_id, "already_running": True}
 
@@ -619,7 +619,7 @@ def set_branch(
     if not install_url:
         raise HTTPException(status_code=422, detail=f"No install URL for '{package}' at '{ref}'")
 
-    job_id, created = store.create_unique(_PIP_JOB_KEY)
+    job_id, created = store.create_unique(_PIP_JOB_KEY, owner_id=user.user_id, admin_ok=True)
     if not created:
         return {"job_id": job_id, "already_running": True}
 
@@ -1003,6 +1003,7 @@ async def run_plugin_action(
 
     return {
         "job_id": _start_action_job(
+            owner_id=user.user_id,
             package=package,
             action_key=action_key,
             label=action["label"],
@@ -1065,6 +1066,7 @@ def _checked_params(
 
 def _start_action_job(
     *,
+    owner_id: int,
     package: str,
     action_key: str,
     label: str,
@@ -1080,7 +1082,7 @@ def _start_action_job(
     length, and the job store already gives the page progress and cancellation
     for free.
     """
-    job_id = store.create(key=f"plugin:{package}:{action_key}")
+    job_id = store.create(key=f"plugin:{package}:{action_key}", owner_id=owner_id)
     context_names = tuple(c["name"] for c in described.get("context") or [])
     action_keys = tuple(a["key"] for a in described.get("actions") or [])
 
@@ -1201,6 +1203,7 @@ def answer_plugin_prompt(
 
     return {
         "job_id": _start_action_job(
+            owner_id=user.user_id,
             package=package,
             action_key=prompt["action"],
             label=prompt["title"] or action["label"],
@@ -1360,7 +1363,7 @@ def uninstall(
 
     _require_installed(package)
 
-    job_id, created = store.create_unique(_PIP_JOB_KEY)
+    job_id, created = store.create_unique(_PIP_JOB_KEY, owner_id=user.user_id, admin_ok=True)
     if not created:
         return {"job_id": job_id, "already_running": True}
 
