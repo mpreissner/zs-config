@@ -48,7 +48,7 @@ from api.routers import plugins as plugins_router
 from api.routers import terraform as terraform_router
 from api.routers import compare as compare_router
 from api.auth_utils import decode_token
-from api.dependencies import require_auth, require_user, AuthUser
+from api.dependencies import require_auth, require_user, check_tenant_access, AuthUser
 from cli.banner import VERSION
 
 
@@ -307,8 +307,20 @@ def get_audit_log(
     user: AuthUser = Depends(require_auth),
 ):
     from services import audit_service
+    from services.group_service import effective_tenant_ids
 
-    logs = audit_service.get_recent(tenant_id=tenant_id, product=product, limit=limit)
+    # Admins see everything, including system events with no tenant. Anyone else
+    # sees only their entitled tenants, filtered in the query so limit applies
+    # to what they can actually see.
+    visible = None
+    if user.role != "admin":
+        if tenant_id is not None:
+            check_tenant_access(tenant_id, user)
+        visible = effective_tenant_ids(user.user_id)
+
+    logs = audit_service.get_recent(
+        tenant_id=tenant_id, product=product, limit=limit, tenant_ids=visible
+    )
     return [
         {
             "id": e.id,
