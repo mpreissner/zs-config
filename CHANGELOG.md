@@ -23,6 +23,7 @@ All notable changes to this project will be documented in this file.
 - **ZDX search and time windows** — device and user search now filter results, the selected time window is applied, and long lists are read across pages.
 - **ZCC import coverage** — lists are read in full, app profiles for all five operating systems are kept (including each default policy), and previously dropped fields are retained. Run an import to refresh.
 - **ZCC import safety** — a partial or refused fetch no longer marks stored objects deleted.
+- **Background job ownership** — a job's progress stream and cancel endpoint are now limited to whoever may act on that job.
 - **Audit log and task list scoping** — non-admin users now see audit entries and scheduled tasks only for tenants they are entitled to.
 
 ---

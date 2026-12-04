@@ -299,7 +299,9 @@ def bulk_create_applications(
             status_code=409,
             detail="A ZPA import is running for this tenant; try again when it finishes",
         )
-    job_id, created = store.create_unique(f"zpa-bulk-segments:{svc.tenant_id}")
+    job_id, created = store.create_unique(
+        f"zpa-bulk-segments:{svc.tenant_id}", owner_id=user.user_id, tenant_ids=[svc.tenant_id]
+    )
     if not created:
         return {"job_id": job_id, "already_running": True}
 
@@ -818,7 +820,7 @@ def restore_zpa_snapshot(
 
     push = ZPAPushService(svc.client, svc.tenant_id)
     plan = push.classify_restore(snap_resources)
-    job_id = store.create()
+    job_id = store.create(owner_id=user.user_id, tenant_ids=[svc.tenant_id])
 
     def run():
         def on_progress(event: Dict[str, Any]) -> None:

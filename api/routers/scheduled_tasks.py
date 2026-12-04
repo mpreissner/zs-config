@@ -508,7 +508,7 @@ def trigger_task(task_id: int, user: AuthUser = Depends(require_auth)):
 
     _check_task_access(existing, user)
 
-    job_id = store.create()
+    job_id = store.create(owner_id=user.user_id, tenant_ids=_task_tenant_ids(existing))
 
     def run():
         from services.scheduled_sync_engine import run_task
