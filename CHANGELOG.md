@@ -10,7 +10,7 @@ All notable changes to this project will be documented in this file.
 
 ## [4.0.0] - 2026-12-07
 
-This release formally deprecates the terminal interface and adds the Policy & Traffic Path Simulator, Terraform export, tenant comparison, and much broader ZIA, ZPA, ZCC and ZDX coverage in the web UI.
+This release formally deprecates the terminal interface and adds the Policy & Traffic Path Simulator, tenant comparison, and much broader ZIA, ZPA, ZCC and ZDX coverage in the web UI.
 
 ### Deprecated
 
@@ -19,7 +19,6 @@ This release formally deprecates the terminal interface and adds the Policy & Tr
 ### Added
 
 - **Policy & Traffic Path Simulator** — a new tenant workspace tab that evaluates a destination against imported ZCC, ZPA and ZIA policy for a chosen OS, app profile and location, with a path diagram and expandable per-engine results. It covers ZCC bypass and PAC, ZPA, and ZIA firewall, DNS, URL filtering, SSL inspection, cloud app control and security exceptions, and runs from the local cache apart from a cached live URL category lookup. Built on the traffic simulator contributed by [@jpeavy-zs](https://github.com/jpeavy-zs) in #129.
-- **Terraform export** — download a best-effort `.tf` file for ZIA or ZPA from the tenant workspace. Secrets are emitted as sensitive variables. Also contributed by [@jpeavy-zs](https://github.com/jpeavy-zs).
 - **Tenant comparison** — compare ZIA or ZPA configuration between two tenants and download the report.
 - **Broader ZIA import** — 65 more resource types are imported and shown read-only in the ZIA tab. Run an import to populate them.
 - **Broader ZPA import** — 54 more resource types, including seven policy types, are imported and shown read-only in the ZPA tab. A feature the tenant lacks is recorded as unavailable instead of failing the import.
@@ -42,7 +41,7 @@ This release formally deprecates the terminal interface and adds the Policy & Tr
 - **Audit log status color** — successful entries now show a green badge instead of red, and partial ones amber.
 - **Background job ownership** — a job's progress stream and cancel endpoint are now limited to whoever may act on that job.
 - **Audit log and task list scoping** — non-admin users now see audit entries and scheduled tasks only for tenants they are entitled to.
-- **Role checks** — the simulator, Terraform export and the ZCC disabled-resources reset are limited to the user role, and the reset is audited.
+- **Role checks** — the simulator and the ZCC disabled-resources reset are limited to the user role, and the reset is audited.
 
 ---
 
