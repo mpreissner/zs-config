@@ -12,7 +12,6 @@ Interactive TUI and browser-based UI for Zscaler OneAPI — manage ZPA, ZIA, ZCC
 > **v4.0.0 is the current release.** See the [changelog](CHANGELOG.md) for full details.
 
 - **Policy & Traffic Path Simulator** — pick a destination, OS, app profile and location, and see how ZCC, ZPA and ZIA policy would treat the traffic, with a path diagram and expandable results per engine. It evaluates from the local cache; only URL category lookups go to ZIA.
-- **Terraform export** — download a `.tf` file for ZIA or ZPA from the tenant workspace.
 - **Tenant comparison** — compare ZIA or ZPA configuration between two tenants and download the report.
 - **Broader coverage** — more imported ZIA and ZPA resource types shown read-only, ZPA app segment bulk create from CSV, and wider ZCC and ZDX views.
 - **TUI deprecated** — it keeps working, but new features are web-only.
@@ -160,8 +159,6 @@ These ZIA areas are imported and shown read-only. They are included in tenant co
 An area your tenant is not subscribed to, or has not configured, is labeled as unavailable. Credential-like values are redacted at import. Run an import after upgrading to populate these views.
 
 **Policy & Traffic Path Simulator** — a tenant workspace tab that evaluates a destination against imported ZCC, ZPA and ZIA policy for a chosen OS, app profile and location, showing the path and the result of each policy engine. Runs from the local cache; URL categories are looked up live from ZIA and cached for 10 minutes.
-
-**Terraform Export** — download a best-effort `.tf` file for ZIA or ZPA from the bottom of its tab. Secrets are emitted as sensitive variables.
 
 **Tenant Comparison** — compare the imported ZIA or ZPA configuration of two tenants. Objects are matched by what they do, so renames and description edits are reported separately from functional differences. Download the report as HTML, or print it to PDF.
 
