@@ -14,7 +14,7 @@ This release formally deprecates the terminal interface and adds the Policy & Tr
 
 ### Deprecated
 
-- **The TUI** is deprecated. It keeps working and still receives bug fixes, but new features are web-only and nothing is removed in this release.
+- **The TUI** is deprecated. It is unsupported: there is no guarantee its features work as intended, and no new features or fixes are planned. Nothing is removed in this release.
 
 ### Added
 
