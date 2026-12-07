@@ -25,6 +25,7 @@ class SimulateRequest(BaseModel):
     app_service_group: str | None = None
     cloud_app: str | None = None
     zcc_profile: str | None = None
+    zcc_os: str | None = None
     src_ip: str | None = None
     user_name: str | None = None
     dept_name: str | None = None
@@ -59,6 +60,7 @@ def simulate_traffic(tenant_id: int, req: SimulateRequest, user: AuthUser = Depe
         req.group_name,
         req.location_name,
         req.network_context,
+        req.zcc_os,
     )
     return asdict(result)
 
@@ -92,9 +94,9 @@ def simulate_traffic_all(
         req.location_name,
     )
     return {
-        "on": asdict(simulate(*args, "on")),
-        "vpn": asdict(simulate(*args, "vpn")),
-        "off": asdict(simulate(*args, "off")),
+        "on": asdict(simulate(*args, "on", req.zcc_os)),
+        "vpn": asdict(simulate(*args, "vpn", req.zcc_os)),
+        "off": asdict(simulate(*args, "off", req.zcc_os)),
     }
 
 
@@ -162,8 +164,10 @@ def list_sim_locations(tenant_id: int, user: AuthUser = Depends(require_user)):
 
 
 @router.get("/{tenant_id}/simulate/zcc-profiles")
-def list_sim_zcc_profiles(tenant_id: int, user: AuthUser = Depends(require_user)):
-    """Return ZCC web policy names for this tenant."""
+def list_sim_zcc_profiles(
+    tenant_id: int, os: str | None = None, user: AuthUser = Depends(require_user)
+):
+    """Return ZCC web policy names for this tenant, optionally for one OS."""
     _check_access(tenant_id, user)
     from db.models import ZCCResource
 
@@ -175,6 +179,8 @@ def list_sim_zcc_profiles(tenant_id: int, user: AuthUser = Depends(require_user)
         )
     names: set[str] = set()
     for r in rows:
+        if os and ((r.raw_config or {}).get("device_type") or "windows") != os:
+            continue
         n = (r.raw_config or {}).get("name")
         if n:
             names.add(str(n))

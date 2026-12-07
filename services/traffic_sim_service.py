@@ -22,6 +22,8 @@ Limitations (inherent to offline evaluation):
 import fnmatch
 import ipaddress
 import re
+import threading
+import time
 import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
@@ -456,14 +458,14 @@ def _name_in_list(name: str, ref_list: List[Dict]) -> bool:
 # Road Warrior is ZIA's built-in location for ZCC traffic that doesn't arrive
 # from a configured location; rules reference it as LOC_DEFAULT (id -3).
 _ROAD_WARRIOR_LOC = "LOC_DEFAULT"
-_ROAD_WARRIOR_NAMES = {"LOC_DEFAULT", "ROAD WARRIOR"}
+_ROAD_WARRIOR_NAMES = {"LOC_DEFAULT", "ROAD WARRIOR", "ORG_DEFAULT"}
 _ROAD_WARRIOR_ID = -3
 
 
 def _location_in_list(location_name: str, ref_list: List[Dict]) -> bool:
     """True if location_name matches a location ref, treating Road Warrior aliases as one."""
     if location_name.upper() not in _ROAD_WARRIOR_NAMES:
-        return _location_in_list(location_name, ref_list)
+        return _name_in_list(location_name, ref_list)
     return any(
         ref.get("id") == _ROAD_WARRIOR_ID or (ref.get("name") or "").upper() in _ROAD_WARRIOR_NAMES
         for ref in ref_list
@@ -807,11 +809,6 @@ def _eval_zia_firewall(
             + (f" +{len(scoped_rules) - 5} more" if len(scoped_rules) > 5 else "")
         )
 
-    if not _is_ip(dest):
-        check.caveats.append(
-            "Destination is a hostname; firewall IP matching may not apply if ZIA resolves DNS differently"
-        )
-
     return check
 
 
@@ -820,12 +817,38 @@ def _eval_zia_firewall(
 # ---------------------------------------------------------------------------
 
 
+# ZIA urlLookup takes 2-6 s per call, so successful results are kept briefly.
+# Only successes are cached; a failure is retried on the next run.
+_LOOKUP_TTL = 600.0
+_LOOKUP_MAX = 512
+_lookup_cache: Dict[Tuple[int, str], Tuple[float, List[str]]] = {}
+_lookup_lock = threading.Lock()
+
+
 def _zia_url_lookup(tenant_id: int, dest: str) -> Tuple[Optional[List[str]], Optional[str]]:
-    """Call ZIA urlLookup for dest.
+    """ZIA urlLookup for dest, with a short in-memory cache.
 
     Returns (categories, error). categories is None when the lookup could not
     run; error is a short, secret-free description of why.
     """
+    key = (tenant_id, dest.lower())
+    now = time.monotonic()
+    with _lookup_lock:
+        hit = _lookup_cache.get(key)
+    if hit and now - hit[0] < _LOOKUP_TTL:
+        return list(hit[1]), None
+
+    cats, err = _zia_url_lookup_live(tenant_id, dest)
+    if cats is not None:
+        with _lookup_lock:
+            if len(_lookup_cache) >= _LOOKUP_MAX:
+                _lookup_cache.clear()
+            _lookup_cache[key] = (now, list(cats))
+    return cats, err
+
+
+def _zia_url_lookup_live(tenant_id: int, dest: str) -> Tuple[Optional[List[str]], Optional[str]]:
+    """Call ZIA urlLookup for dest (no cache)."""
     from db.models import TenantConfig
     from lib.auth import ZscalerAuth
     from lib.zia_client import ZIAClient
@@ -934,7 +957,7 @@ def _eval_zia_dns(
                             if not applications:
                                 continue
                             # applications still need to be skipped with caveat
-                    else:
+                    elif not _is_ip(dest):
                         skip_reason_parts.append(
                             f"categories ({', '.join(all_url_cats[:5])}{'...' if len(all_url_cats) > 5 else ''})"
                         )
@@ -946,9 +969,10 @@ def _eval_zia_dns(
                     )
 
                 if skip_reason_parts:
-                    check.caveats.append(
-                        f'Rule "{cfg.get("name")}" skipped offline — uses {" and ".join(skip_reason_parts)} that require a live ZIA lookup'
-                    )
+                    if not _is_ip(dest):
+                        check.caveats.append(
+                            f'Rule "{cfg.get("name")}" skipped offline — uses {" and ".join(skip_reason_parts)} that require a live ZIA lookup'
+                        )
                     if applications and not (live_cats is not None and matched_cats):
                         continue
 
@@ -1132,7 +1156,7 @@ def _eval_zia_url(
 
     # Predefined-category rules that couldn't be resolved offline — surface even on a match,
     # since one of them could be the real winner ahead of the matched rule.
-    if predefined_rules:
+    if predefined_rules and not _is_ip(dest):
         if check.matched:
             check.caveats.append(
                 "Higher-priority rules using predefined URL categories were skipped offline "
@@ -1289,7 +1313,7 @@ def _eval_ssl_inspection(
     if not check.matched:
         check.action = "DECRYPT"
         check.reason = "No SSL bypass rule matched — traffic will be decrypted (default)"
-        if predefined_skipped:
+        if predefined_skipped and not _is_ip(dest):
             check.caveats.append(
                 "Rules using predefined URL categories cannot be evaluated offline: "
                 + ", ".join(f'"{n}"' for n in predefined_skipped[:5])
@@ -1609,6 +1633,17 @@ def _cached_pac_content(tenant_id: int, pac_url: str, session) -> Optional[str]:
     return None
 
 
+def _policy_is(raw: Optional[dict], name: str, os_name: Optional[str]) -> bool:
+    """True if a web_policy raw_config is the named profile on the given OS.
+
+    App profile names repeat across platforms, so the OS is part of the identity.
+    """
+    raw = raw or {}
+    if raw.get("name") != name:
+        return False
+    return not os_name or (raw.get("device_type") or "windows") == os_name
+
+
 def _eval_pac_bypass(
     tenant_id: int,
     dest: str,
@@ -1616,6 +1651,7 @@ def _eval_pac_bypass(
     protocol: str,
     zcc_profile: Optional[str],
     network_context: Optional[str] = None,
+    zcc_os: Optional[str] = None,
 ) -> Optional[PolicyCheck]:
     """Check whether the destination is sent DIRECT by the active ZCC PAC file.
 
@@ -1640,12 +1676,12 @@ def _eval_pac_bypass(
         )
         raw_policy = None
         for p in policies:
-            if (p.raw_config or {}).get("name") == zcc_profile:
+            if _policy_is(p.raw_config, zcc_profile, zcc_os):
                 raw_policy = p.raw_config or {}
                 break
         if raw_policy is None:
             return None
-        raw_fp = _resolve_forwarding_profile(tenant_id, zcc_profile, s)
+        raw_fp = _resolve_forwarding_profile(tenant_id, zcc_profile, s, zcc_os)
 
         app_pac_url = raw_policy.get("pac_url") or raw_policy.get("pacUrl") or None
         fp_pac_url = None
@@ -1719,6 +1755,7 @@ def _eval_zcc_bypass(
     protocol: str,
     zcc_profile: Optional[str] = None,
     network_context: Optional[str] = None,
+    zcc_os: Optional[str] = None,
 ) -> PolicyCheck:
     check = PolicyCheck(engine="ZCC Bypass")
     dest_is_ip = _is_ip(dest)
@@ -1736,7 +1773,7 @@ def _eval_zcc_bypass(
         )
 
     if zcc_profile:
-        policies = [r for r in policies if (r.raw_config or {}).get("name") == zcc_profile]
+        policies = [r for r in policies if _policy_is(r.raw_config, zcc_profile, zcc_os)]
         if not policies:
             check.caveats.append(
                 f'Profile "{zcc_profile}" not found in imported data — re-import ZCC'
@@ -1820,7 +1857,9 @@ def _eval_zcc_bypass(
 
     # No explicit exclusion / port / app-service bypass matched — fall back to
     # the active PAC file's DIRECT rules (requires a live PAC fetch).
-    pac_check = _eval_pac_bypass(tenant_id, dest, port, protocol, zcc_profile, network_context)
+    pac_check = _eval_pac_bypass(
+        tenant_id, dest, port, protocol, zcc_profile, network_context, zcc_os
+    )
     if pac_check is not None and pac_check.matched:
         return pac_check
     if pac_check is not None:
@@ -1857,7 +1896,9 @@ def _pure_zt2(action: dict) -> bool:
     )
 
 
-def _resolve_forwarding_profile(tenant_id: int, zcc_profile: str, session) -> Optional[dict]:
+def _resolve_forwarding_profile(
+    tenant_id: int, zcc_profile: str, session, zcc_os: Optional[str] = None
+) -> Optional[dict]:
     """Resolve the forwarding profile raw_config for a ZCC app profile name.
 
     Mirrors the logic in api/routers/zcc.py get_traffic_profile:
@@ -1874,7 +1915,7 @@ def _resolve_forwarding_profile(tenant_id: int, zcc_profile: str, session) -> Op
 
     raw_policy = None
     for p in policy_row:
-        if (p.raw_config or {}).get("name") == zcc_profile:
+        if _policy_is(p.raw_config, zcc_profile, zcc_os):
             raw_policy = p.raw_config or {}
             break
     if raw_policy is None:
@@ -1908,7 +1949,7 @@ def _resolve_forwarding_profile(tenant_id: int, zcc_profile: str, session) -> Op
 
 
 def _eval_network_context(
-    tenant_id: int, zcc_profile: Optional[str], network_context: str
+    tenant_id: int, zcc_profile: Optional[str], network_context: str, zcc_os: Optional[str] = None
 ) -> Optional[PolicyCheck]:
     """Return a PolicyCheck if ZCC is inactive for this network context.
 
@@ -1921,7 +1962,7 @@ def _eval_network_context(
         return None
 
     with get_session() as s:
-        raw_fp = _resolve_forwarding_profile(tenant_id, zcc_profile, s)
+        raw_fp = _resolve_forwarding_profile(tenant_id, zcc_profile, s, zcc_os)
 
     if not raw_fp:
         return None
@@ -1976,12 +2017,13 @@ def simulate(
     group_name: Optional[str] = None,
     location_name: Optional[str] = None,
     network_context: Optional[str] = None,
+    zcc_os: Optional[str] = None,
 ) -> SimulationResult:
     dest = destination.strip()
 
     # Check if ZCC is inactive for this network context (actionType==3 = bypass)
     if network_context:
-        nc_check = _eval_network_context(tenant_id, zcc_profile, network_context)
+        nc_check = _eval_network_context(tenant_id, zcc_profile, network_context, zcc_os)
         if nc_check:
             return SimulationResult(
                 destination=dest,
@@ -2010,7 +2052,8 @@ def simulate(
     # With no location given, the traffic is a ZCC tunnel to ZIA: Road Warrior.
     # Location-scoped rules then match only if they include Road Warrior, and
     # rules scoped to source IP groups are skipped unless a source IP is given.
-    road_warrior = not (location_name or "").strip()
+    location_given = bool((location_name or "").strip())
+    road_warrior = (not location_given) or location_name.strip().upper() in _ROAD_WARRIOR_NAMES
     if road_warrior:
         location_name = _ROAD_WARRIOR_LOC
     skip_src_scoped = road_warrior and not src_ip
@@ -2018,7 +2061,9 @@ def simulate(
     # Live ZIA url_lookup for res_categories evaluation (DNS rules)
     live_cats, lookup_error = (None, None) if _is_ip(dest) else _zia_url_lookup(tenant_id, dest)
 
-    zcc_bypass = _eval_zcc_bypass(tenant_id, dest, port, protocol, zcc_profile, network_context)
+    zcc_bypass = _eval_zcc_bypass(
+        tenant_id, dest, port, protocol, zcc_profile, network_context, zcc_os
+    )
     zpa = _eval_zpa(tenant_id, dest, port, protocol)
     zia_fw = _eval_zia_firewall(
         tenant_id,
@@ -2078,18 +2123,17 @@ def simulate(
     zia_exceptions = _eval_security_exceptions(tenant_id, dest)
 
     if road_warrior:
-        rw_caveat = (
-            "No location given — assumed Road Warrior (ZCC tunnel to ZIA): location-scoped "
-            "rules match only if they include Road Warrior, and ZPA-for-locations rules "
-            "(ZPA redirect, ZPA app segment criteria) don't apply"
-            + (
-                "; rules scoped to source IP groups were skipped (no source IP given)"
-                if skip_src_scoped
-                else ""
+        parts = []
+        if not location_given:
+            parts.append(
+                "No location given — assumed Road Warrior (ZCC tunnel to ZIA): location-scoped "
+                "rules match only if they include Road Warrior, and ZPA-for-locations rules "
+                "(ZPA redirect, ZPA app segment criteria) don't apply"
             )
-        )
-        for c in (zia_fw, zia_dns, zia_url, zia_ssl) + ((zia_cloud_app,) if cloud_app else ()):
-            c.caveats.insert(0, rw_caveat)
+        if parts:
+            rw_caveat = "; ".join(parts)
+            for c in (zia_fw, zia_dns, zia_url, zia_ssl) + ((zia_cloud_app,) if cloud_app else ()):
+                c.caveats.insert(0, rw_caveat)
 
     # Determine verdict.
     #

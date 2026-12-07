@@ -119,6 +119,7 @@ export interface SimulateParams {
   appServiceGroup?: string;
   cloudApp?: string;
   zccProfile?: string;
+  zccOs?: string;
   srcIp?: string;
   userName?: string;
   deptName?: string;
@@ -138,6 +139,7 @@ export const simulateTraffic = (tenantId: number, p: SimulateParams): Promise<Si
       app_service_group: p.appServiceGroup || null,
       cloud_app: p.cloudApp || null,
       zcc_profile: p.zccProfile || null,
+      zcc_os: p.zccOs || null,
       src_ip: p.srcIp || null,
       user_name: p.userName || null,
       dept_name: p.deptName || null,
@@ -165,6 +167,7 @@ export const simulateTrafficAll = (tenantId: number, p: SimulateParams): Promise
       app_service_group: p.appServiceGroup || null,
       cloud_app: p.cloudApp || null,
       zcc_profile: p.zccProfile || null,
+      zcc_os: p.zccOs || null,
       src_ip: p.srcIp || null,
       user_name: p.userName || null,
       dept_name: p.deptName || null,
@@ -180,8 +183,8 @@ export const fetchSimApplications = (tenantId: number): Promise<string[]> =>
 export const fetchSimCloudApps = (tenantId: number): Promise<string[]> =>
   apiFetch<string[]>(`/api/v1/tenants/${tenantId}/simulate/cloud-apps`);
 
-export const fetchSimZccProfiles = (tenantId: number): Promise<string[]> =>
-  apiFetch<string[]>(`/api/v1/tenants/${tenantId}/simulate/zcc-profiles`);
+export const fetchSimZccProfiles = (tenantId: number, os?: string): Promise<string[]> =>
+  apiFetch<string[]>(`/api/v1/tenants/${tenantId}/simulate/zcc-profiles${os ? `?os=${encodeURIComponent(os)}` : ""}`);
 
 export const fetchSimAppServiceGroups = (tenantId: number): Promise<string[]> =>
   apiFetch<string[]>(`/api/v1/tenants/${tenantId}/simulate/app-service-groups`);

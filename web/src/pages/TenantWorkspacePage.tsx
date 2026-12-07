@@ -6715,50 +6715,6 @@ function SimulatorFlowDiagram({ result, results, networkCtx, setNetworkCtx, prof
   );
 }
 
-function SimulatorFlowDetail({ result }: { result: SimulationResult }) {
-  const engines: { key: keyof SimulationResult; label: string }[] = [
-    { key: "zcc_bypass",    label: "ZCC Bypass" },
-    { key: "zpa",           label: "ZPA" },
-    { key: "zia_dns",       label: "DNS Filter" },
-    { key: "zia_firewall",  label: "Firewall" },
-    { key: "zia_ssl",       label: "SSL" },
-    { key: "zia_cloud_app", label: "Cloud App" },
-    { key: "zia_exceptions",label: "Exceptions" },
-    { key: "zia_url",       label: "URL Filter" },
-  ];
-
-  const ziaKeys = new Set(["zia_firewall","zia_dns","zia_cloud_app","zia_url","zia_exceptions","zia_ssl"]);
-  const skipZia = result.verdict === "ZPA" || result.verdict === "ZCC_BYPASS" || result.verdict === "ZCC_INACTIVE";
-
-  const matched = engines.filter(e => {
-    if (skipZia && ziaKeys.has(e.key as string)) return false;
-    const c = result[e.key] as PolicyCheck;
-    return c?.matched;
-  });
-
-  if (!matched.length) return null;
-
-  return (
-    <div className="mt-3 space-y-2">
-      {matched.map(({ key, label }) => {
-        const c = result[key] as PolicyCheck;
-        const actionColor = c.action && ["BLOCK","BLOCK_DROP","BLOCK_ICMP","BLOCK_RESET"].some(a => (c.action||"").toUpperCase().includes(a))
-          ? "text-red-700" : c.action === "BYPASS" ? "text-orange-700" : "text-green-700";
-        return (
-          <div key={key} className="rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-[10px]">
-            <div className="flex items-center justify-between gap-1">
-              <span className="font-semibold text-gray-700">{label}</span>
-              {c.action && <span className={`font-bold ${actionColor}`}>{c.action}</span>}
-            </div>
-            {c.rule_name && <p className="text-gray-500 truncate" title={c.rule_name}>{c.rule_name}</p>}
-            {c.category && <p className="text-gray-400 truncate" title={c.category}>{c.category}</p>}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
 const VERDICT_STYLES: Record<string, { bg: string; text: string; label: string }> = {
   ZCC_BYPASS:         { bg: "bg-orange-50", text: "text-orange-800", label: "ZCC Bypass" },
   ZCC_INACTIVE:       { bg: "bg-gray-50",  text: "text-gray-700",  label: "ZCC Inactive — Direct" },
@@ -6771,45 +6727,60 @@ const VERDICT_STYLES: Record<string, { bg: string; text: string; label: string }
   INTERNET:           { bg: "bg-gray-50",  text: "text-gray-700",  label: "Internet" },
 };
 
-function PolicyCheckCard({ check }: { check: PolicyCheck }) {
-  const actionColor =
-    check.action && ["BLOCK", "BLOCK_DROP", "BLOCK_ICMP", "BLOCK_RESET", "BLOCK_BYPASS"].includes(check.action.toUpperCase())
-      ? "text-red-700 bg-red-50"
-      : check.action === "ALLOW"
-      ? "text-green-700 bg-green-50"
-      : "text-gray-700 bg-gray-100";
+function PolicyCheckCard({ check, open, onToggle }: { check: PolicyCheck; open: boolean; onToggle: () => void }) {
+  const isBlock = !!check.action && ["BLOCK", "BLOCK_DROP", "BLOCK_ICMP", "BLOCK_RESET", "BLOCK_BYPASS"].includes(check.action.toUpperCase());
+  const actionColor = isBlock
+    ? "text-red-700 bg-red-50"
+    : check.action === "ALLOW" || check.action === "DECRYPT"
+    ? "text-green-700 bg-green-50"
+    : "text-gray-700 bg-gray-100";
+  const summary = check.rule_name || (check.matched ? check.category : null) || "";
 
   return (
-    <div className={`rounded-lg border p-4 space-y-2 ${check.matched ? "border-gray-300 bg-white" : "border-gray-200 bg-gray-50"}`}>
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <span className="text-sm font-medium text-gray-800">{check.engine}</span>
-        <div className="flex items-center gap-2">
-          {check.matched ? (
-            <>
-              {check.action && (
-                <span className={`text-xs font-semibold px-2 py-0.5 rounded ${actionColor}`}>
-                  {check.action}
-                </span>
-              )}
-              <span className="text-xs bg-gray-200 text-gray-700 px-2 py-0.5 rounded">Matched</span>
-            </>
-          ) : (
-            <span className="text-xs bg-gray-100 text-gray-500 px-2 py-0.5 rounded">No match</span>
+    <div className={`rounded-lg border ${check.matched ? "border-gray-300 bg-white" : "border-gray-200 bg-gray-50"}`}>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className="w-full flex items-center gap-3 px-4 py-3 text-left"
+      >
+        <svg className={`h-3.5 w-3.5 shrink-0 text-gray-400 transition-transform ${open ? "rotate-90" : ""}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+        </svg>
+        <span className="text-sm font-medium text-gray-800 w-44 shrink-0">{check.engine}</span>
+        <span className="flex-1 min-w-0 text-xs text-gray-500 truncate" title={summary}>{summary}</span>
+        {check.caveats.length > 0 && (
+          <span className="text-xs text-amber-700 bg-amber-50 px-2 py-0.5 rounded shrink-0" title="Has caveats">
+            ⚠ {check.caveats.length}
+          </span>
+        )}
+        {check.matched ? (
+          <>
+            {check.action && (
+              <span className={`text-xs font-semibold px-2 py-0.5 rounded shrink-0 ${actionColor}`}>{check.action}</span>
+            )}
+            <span className="text-xs bg-gray-200 text-gray-700 px-2 py-0.5 rounded shrink-0">Matched</span>
+          </>
+        ) : (
+          <span className="text-xs bg-gray-100 text-gray-500 px-2 py-0.5 rounded shrink-0">No match</span>
+        )}
+      </button>
+      {open && (
+        <div className="px-4 pb-4 pl-11 space-y-2 border-t border-gray-100 pt-3">
+          <p className="text-xs text-gray-600">{check.reason}</p>
+          {check.rule_name && (
+            <p className="text-xs text-gray-500">Rule: <span className="font-medium text-gray-700">{check.rule_name}</span></p>
           )}
-        </div>
-      </div>
-      <p className="text-xs text-gray-600">{check.reason}</p>
-      {check.rule_name && (
-        <p className="text-xs text-gray-500">Rule: <span className="font-medium text-gray-700">{check.rule_name}</span></p>
-      )}
-      {check.category && (
-        <p className="text-xs text-gray-500">Category: <span className="font-medium text-gray-700">{check.category}</span></p>
-      )}
-      {check.caveats.length > 0 && (
-        <div className="mt-1 space-y-1">
-          {check.caveats.map((c, i) => (
-            <p key={i} className="text-xs text-amber-700 bg-amber-50 px-2 py-1 rounded">⚠ {c}</p>
-          ))}
+          {check.category && (
+            <p className="text-xs text-gray-500">Category: <span className="font-medium text-gray-700">{check.category}</span></p>
+          )}
+          {check.caveats.length > 0 && (
+            <div className="space-y-1">
+              {check.caveats.map((c, i) => (
+                <p key={i} className="text-xs text-amber-700 bg-amber-50 px-2 py-1 rounded">⚠ {c}</p>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -6823,12 +6794,13 @@ function SimulatorTab({ tenant }: { tenant: Tenant }) {
   const [nwApp, setNwApp] = useState("");
   const [appSvcGroup, setAppSvcGroup] = useState("");
   const [cloudApp, setCloudApp] = useState("");
-  const [zccProfile, setZccProfile] = useState("");
+  const [zccOs, setZccOs] = useState("windows");
+  const [zccProfilePick, setZccProfile] = useState("");
   const [srcIp, setSrcIp] = useState("");
   const [userName, setUserName] = useState("");
   const [deptName, setDeptName] = useState("");
   const [groupName, setGroupName] = useState("");
-  const [locationName, setLocationName] = useState("");
+  const [locationName, setLocationName] = useState<string>("Road Warrior");
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [networkCtx, setNetworkCtx] = useState<"on" | "vpn" | "off">("off");
   const [results, setResults] = useState<SimulationResultAll | null>(null);
@@ -6838,7 +6810,11 @@ function SimulatorTab({ tenant }: { tenant: Tenant }) {
   const { data: appOptions = [] } = useQuery({ queryKey: ["sim-applications", tenant.id], queryFn: () => fetchSimApplications(tenant.id) });
   const { data: appSvcGroupOptions = [] } = useQuery({ queryKey: ["sim-app-service-groups", tenant.id], queryFn: () => fetchSimAppServiceGroups(tenant.id) });
   const { data: cloudAppOptions = [] } = useQuery({ queryKey: ["sim-cloud-apps", tenant.id], queryFn: () => fetchSimCloudApps(tenant.id) });
-  const { data: zccProfileOptions = [] } = useQuery({ queryKey: ["sim-zcc-profiles", tenant.id], queryFn: () => fetchSimZccProfiles(tenant.id) });
+  const { data: zccProfileOptions = [] } = useQuery({ queryKey: ["sim-zcc-profiles", tenant.id, zccOs], queryFn: () => fetchSimZccProfiles(tenant.id, zccOs) });
+  // Profiles are per-OS; fall back to Default (or the first one) when the pick isn't offered for this OS.
+  const zccProfile = zccProfileOptions.includes(zccProfilePick)
+    ? zccProfilePick
+    : (zccProfileOptions.includes("Default") ? "Default" : zccProfileOptions[0] ?? "");
   const { data: userOptions = [] } = useQuery({ queryKey: ["sim-users", tenant.id], queryFn: () => fetchSimUsers(tenant.id) });
   const { data: deptOptions = [] } = useQuery({ queryKey: ["sim-depts", tenant.id], queryFn: () => fetchSimDepartments(tenant.id) });
   const { data: groupOptions = [] } = useQuery({ queryKey: ["sim-groups", tenant.id], queryFn: () => fetchSimGroups(tenant.id) });
@@ -6851,6 +6827,7 @@ function SimulatorTab({ tenant }: { tenant: Tenant }) {
       appServiceGroup: appSvcGroup.trim() || undefined,
       cloudApp: cloudApp.trim() || undefined,
       zccProfile: zccProfile || undefined,
+      zccOs,
       srcIp: srcIp.trim() || undefined,
       userName: userName.trim() || undefined,
       deptName: deptName.trim() || undefined,
@@ -6877,22 +6854,39 @@ function SimulatorTab({ tenant }: { tenant: Tenant }) {
 
   const verdictStyle = result ? (VERDICT_STYLES[result.verdict] ?? VERDICT_STYLES.INTERNET) : null;
 
+  // Evaluation list: ZCC/ZPA first, then ZIA engines in enforcement order.
+  const [openChecks, setOpenChecks] = useState<Set<string>>(new Set());
+  function toggleCheck(engine: string) {
+    setOpenChecks(prev => {
+      const next = new Set(prev);
+      if (next.has(engine)) next.delete(engine); else next.add(engine);
+      return next;
+    });
+  }
+  const ziaSkipped = !!result && ["ZPA", "ZCC_BYPASS", "ZCC_INACTIVE"].includes(result.verdict);
+  const checkList: PolicyCheck[] = !result ? [] : [
+    ...(result.verdict !== "ZCC_INACTIVE" ? [result.zcc_bypass, result.zpa] : []),
+    ...(ziaSkipped ? [] : [result.zia_dns, result.zia_firewall, result.zia_ssl, result.zia_cloud_app, result.zia_exceptions, result.zia_url]),
+  ];
+  const skipNote = !result || !ziaSkipped ? null
+    : result.verdict === "ZCC_INACTIVE"
+      ? "ZCC client inactive on this network — traffic goes direct, ZPA and ZIA not evaluated"
+      : `ZIA policies not evaluated — traffic routed via ${result.verdict === "ZPA" ? "ZPA" : "ZCC Bypass"} before reaching ZIA`;
+
   return (
     <div className="space-y-4">
       <div>
-        <h2 className="text-base font-semibold text-gray-900">Traffic Simulator</h2>
+        <h2 className="text-base font-semibold text-gray-900">Policy &amp; Traffic Path Simulator</h2>
         <p className="mt-1 text-sm text-gray-500">
           Evaluate how a connection would be handled against ZPA application segments and ZIA firewall,
           DNS, and URL filtering policies — based on your last imported data.
         </p>
       </div>
 
-      <div className="flex gap-6 items-start">
-      {/* ── Left: form + verdict + policy chain ── */}
-      <div className="space-y-4" style={{ width: "35%" }}>
+      {/* ── Inputs: full-width bar ── */}
       <form onSubmit={handleSubmit} className="bg-white border border-gray-200 rounded-xl p-5 space-y-4">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="col-span-2 sm:col-span-1">
+        <div className="grid grid-cols-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)_auto] gap-3 items-end">
+          <div className="col-span-2 lg:col-span-1">
             <label className="block text-xs font-medium text-gray-700 mb-1">Destination</label>
             <input
               type="text"
@@ -6925,13 +6919,26 @@ function SimulatorTab({ tenant }: { tenant: Tenant }) {
             />
           </div>
           <div>
+            <label className="block text-xs font-medium text-gray-700 mb-1">OS</label>
+            <select value={zccOs} onChange={e => { setZccOs(e.target.value); setZccProfile(""); }}
+              className="w-full text-sm px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-zs-500 bg-white">
+              {[["windows", "Windows"], ["macos", "Mac"], ["linux", "Linux"], ["android", "Android"], ["ios", "iOS"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </div>
+          <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">ZCC App Profile</label>
             <select value={zccProfile} onChange={e => setZccProfile(e.target.value)}
               className="w-full text-sm px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-zs-500 bg-white">
-              <option value="">(all profiles)</option>
               {zccProfileOptions.map(p => <option key={p} value={p}>{p}</option>)}
             </select>
           </div>
+          <button
+            type="submit"
+            disabled={mut.isPending || !dest.trim()}
+            className="col-span-2 lg:col-span-1 px-5 py-2 text-sm rounded-md bg-zs-500 hover:bg-zs-600 text-white disabled:opacity-60"
+          >
+            {mut.isPending ? "Simulating…" : "Simulate"}
+          </button>
         </div>
         {/* Advanced Options toggle */}
         <div>
@@ -7034,8 +7041,8 @@ function SimulatorTab({ tenant }: { tenant: Tenant }) {
                 <label className="block text-xs font-medium text-gray-700 mb-1">Location</label>
                 <select value={locationName} onChange={e => setLocationName(e.target.value)}
                   className="w-full text-sm px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-zs-500 bg-white">
-                  <option value="">(none)</option>
-                  {locationOptions.map(l => <option key={l} value={l}>{l}</option>)}
+                  <option value="Road Warrior">Road Warrior</option>
+                  {locationOptions.filter(l => l !== "ORG_DEFAULT").map(l => <option key={l} value={l}>{l}</option>)}
                 </select>
                 <p className="mt-0.5 text-xs text-gray-400">Evaluates location-scoped rules</p>
               </div>
@@ -7070,61 +7077,56 @@ function SimulatorTab({ tenant }: { tenant: Tenant }) {
           </div>
         )}
         {err && <p className="text-xs text-red-600">{err}</p>}
-        <button
-          type="submit"
-          disabled={mut.isPending || !dest.trim()}
-          className="px-4 py-2 text-sm rounded-md bg-zs-500 hover:bg-zs-600 text-white disabled:opacity-60"
-        >
-          {mut.isPending ? "Simulating…" : "Simulate"}
-        </button>
       </form>
 
-      {result && (
-        <div className="space-y-3">
-          <div className={`rounded-xl border p-3 ${verdictStyle!.bg}`}>
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className={`text-xs font-bold px-2.5 py-1 rounded-full border ${verdictStyle!.text} border-current`}>
-                {verdictStyle!.label}
-              </span>
-              <span className={`text-xs font-medium ${verdictStyle!.text}`}>{result.verdict_label}</span>
-            </div>
-          </div>
-          <div className="space-y-1.5">
-            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Policy Evaluation Chain</p>
-            {result.verdict !== "ZCC_INACTIVE" && <PolicyCheckCard check={result.zcc_bypass} />}
-            {result.verdict !== "ZCC_INACTIVE" && <PolicyCheckCard check={result.zpa} />}
-            {(result.verdict === "ZPA" || result.verdict === "ZCC_BYPASS" || result.verdict === "ZCC_INACTIVE") ? (
-              <div className="rounded-lg border border-gray-100 bg-gray-50 px-3 py-2 text-xs text-gray-400 italic">
-                {result.verdict === "ZCC_INACTIVE"
-                  ? "ZCC client inactive on this network — traffic goes direct, ZPA and ZIA not evaluated"
-                  : `ZIA policies not evaluated — traffic routed via ${result.verdict === "ZPA" ? "ZPA" : "ZCC Bypass"} before reaching ZIA`}
-              </div>
-            ) : (
-              <>
-                {/* Ordered to match ZIA's enforcement sequence */}
-                <PolicyCheckCard check={result.zia_dns} />
-                <PolicyCheckCard check={result.zia_firewall} />
-                <PolicyCheckCard check={result.zia_ssl} />
-                <PolicyCheckCard check={result.zia_cloud_app} />
-                <PolicyCheckCard check={result.zia_exceptions} />
-                <PolicyCheckCard check={result.zia_url} />
-              </>
-            )}
-          </div>
-          <p className="text-xs text-gray-400">
-            Results are based on your last imported policy snapshot. Predefined URL categories,
-            user/group scoping, and time-based rules require a live ZIA lookup for full accuracy.
-          </p>
+      {mut.isPending && (
+        <div className="flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-500">
+          <svg className="h-4 w-4 animate-spin text-zs-500" fill="none" viewBox="0 0 24 24">
+            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
+          </svg>
+          Evaluating policies and looking up live URL categories (a few seconds the first time)…
         </div>
       )}
-      </div>
 
-      {/* ── Right: diagram ── */}
-      <div className="space-y-3" style={{ width: "65%" }}>
-        <SimulatorFlowDiagram result={result} results={results} networkCtx={networkCtx} setNetworkCtx={setNetworkCtx} profileName={zccProfile || null} />
-        {result && <SimulatorFlowDetail result={result} />}
-      </div>
-      </div>
+      {/* ── Results: path diagram + verdict (same height), then full-width evaluation list ── */}
+      {result && (
+        <>
+          <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_17rem] gap-4 items-stretch">
+            <div className="min-w-0">
+              <SimulatorFlowDiagram result={result} results={results} networkCtx={networkCtx} setNetworkCtx={setNetworkCtx} profileName={zccProfile || null} />
+            </div>
+            <div className={`rounded-xl border p-5 flex flex-col items-center justify-center text-center gap-3 ${verdictStyle!.bg}`}>
+              <span className={`text-lg font-bold px-4 py-1.5 rounded-full border-2 ${verdictStyle!.text} border-current`}>
+                {verdictStyle!.label}
+              </span>
+              <span className={`text-sm font-medium ${verdictStyle!.text}`}>{result.verdict_label}</span>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Policy Evaluation</p>
+              <div className="flex items-center gap-3 text-xs">
+                <button type="button" onClick={() => setOpenChecks(new Set(checkList.map(c => c.engine)))}
+                  className="text-zs-600 hover:text-zs-700 font-medium">Expand all</button>
+                <button type="button" onClick={() => setOpenChecks(new Set())}
+                  className="text-zs-600 hover:text-zs-700 font-medium">Collapse all</button>
+              </div>
+            </div>
+            {checkList.map(c => (
+              <PolicyCheckCard key={c.engine} check={c} open={openChecks.has(c.engine)} onToggle={() => toggleCheck(c.engine)} />
+            ))}
+            {skipNote && (
+              <div className="rounded-lg border border-gray-100 bg-gray-50 px-3 py-2 text-xs text-gray-400 italic">{skipNote}</div>
+            )}
+            <p className="text-xs text-gray-400">
+              Results are based on your last imported policy snapshot. Predefined URL categories are looked up
+              live from ZIA; user/group scoping and time-based rules are evaluated as described in each result.
+            </p>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -9667,7 +9669,7 @@ export default function TenantWorkspacePage() {
     { id: "zdx", label: "ZDX", show: true },
     { id: "zcc", label: "ZCC", show: hasZcc },
     { id: "zid", label: "ZID", show: true },
-    { id: "sim", label: "Simulator", show: true },
+    { id: "sim", label: "Policy & Traffic Path Simulator", show: true },
   ];
 
   // If trying to view ZPA tab but no ZPA, redirect to ZIA
