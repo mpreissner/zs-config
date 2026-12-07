@@ -14,7 +14,7 @@ A self-hosted web application for Zscaler OneAPI — manage ZPA, ZIA, ZCC, ZDX, 
 - **Policy & Traffic Path Simulator** — pick a destination, OS, app profile and location, and see how ZCC, ZPA and ZIA policy would treat the traffic, with a path diagram and expandable results per engine. It evaluates from the local cache; only URL category lookups go to ZIA.
 - **Tenant comparison** — compare ZIA or ZPA configuration between two tenants and download the report.
 - **Broader coverage** — more imported ZIA and ZPA resource types shown read-only, ZPA app segment bulk create from CSV, and wider ZCC and ZDX views.
-- **Terminal interface deprecated** — the legacy TUI keeps working for now, but new features are web-only and nothing was removed in 4.0.0.
+- **Terminal interface deprecated** — the legacy TUI is unsupported. It was not removed in 4.0.0, but it will receive no new features and no fixes.
 - **Extensible** — optional, admin-installed plugins add portable exports and migration tools; see [Plugins](#plugins).
 
 Earlier releases:
@@ -198,7 +198,7 @@ Optional plugins extend the web UI without being part of the core install. An ad
 - **Update checks** — a daily release check with an optional email from the web UI; shows the changelog and the redeploy command
 
 > [!IMPORTANT]
-> **The legacy terminal interface (TUI) is deprecated as of v4.0.0.** It is no longer kept at feature parity — SSO, SCIM, Let's Encrypt, scheduled tasks, the simulator, comparison, and plugins are web-only. Nothing is removed in 4.0.x and it keeps working for existing users. If a terminal workflow matters to you, please open an issue.
+> **The legacy terminal interface (TUI) is deprecated as of v4.0.0.** It is unsupported: there is no guarantee that any TUI feature works as intended, and there are no plans to fix broken TUI features or develop new ones. SSO, SCIM, Let's Encrypt, scheduled tasks, the simulator, comparison, and plugins are web-only. The code remains in the repository for now but may be removed in a future release.
 
 ---
 
@@ -209,7 +209,7 @@ zs-config/
 ├── lib/               # Low-level API clients (no business logic, no DB)
 ├── db/                # SQLAlchemy models and session manager
 ├── services/          # Business logic — shared by the API and background jobs
-├── cli/               # Legacy TUI (deprecated; bug fixes only)
+├── cli/               # Legacy TUI (deprecated, unsupported)
 ├── api/               # FastAPI REST backend + static frontend
 └── web/               # React + Vite + Tailwind frontend source
 ```
@@ -264,7 +264,7 @@ Frontend changes need `cd web && npm run build` (type-checks, then bundles) befo
 | `ZSCALER_SECRET_KEY` | auto-generated | Fernet key for secret encryption (legacy override) |
 | `ZSCALER_DB_URL` | `~/.local/share/zs-config/zscaler.db` | SQLAlchemy DB URL |
 | `ZSCALER_DB_PATH` | — | Path to the SQLite `.db` file; key file stored in the same directory |
-| `ZS_TUI_ONLY` | `0` | Legacy: set to `1` to launch the deprecated TUI instead of the web server |
+| `ZS_TUI_ONLY` | `0` | Legacy, unsupported: set to `1` to launch the deprecated TUI instead of the web server |
 | `ZS_PUBLIC_ORIGIN` | `https://<ssl-domain>:8443` | External origin (`https://host[:port]`) when published through a reverse proxy or ZPA Browser Access. Overrides the WebAuthn origin and the HTTPS redirect target, which otherwise assume direct access on 8443 |
 | `REQUESTS_CA_BUNDLE` | system trust store | PEM CA bundle for outbound HTTPS |
 
