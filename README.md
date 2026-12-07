@@ -7,13 +7,21 @@ Interactive TUI and browser-based UI for Zscaler OneAPI — manage ZPA, ZIA, ZCC
 
 ---
 
-## What's New — v3.6.4
+## What's New — v4.0.0
 
-> **v3.6.4 is the current release.** See the [changelog](CHANGELOG.md) for full details.
+> **v4.0.0 is the current release.** See the [changelog](CHANGELOG.md) for full details.
+
+- **Policy & Traffic Path Simulator** — pick a destination, OS, app profile and location, and see how ZCC, ZPA and ZIA policy would treat the traffic, with a path diagram and expandable results per engine. It evaluates from the local cache; only URL category lookups go to ZIA.
+- **Terraform export** — download a `.tf` file for ZIA or ZPA from the tenant workspace.
+- **Tenant comparison** — compare ZIA or ZPA configuration between two tenants and download the report.
+- **Broader coverage** — more imported ZIA and ZPA resource types shown read-only, ZPA app segment bulk create from CSV, and wider ZCC and ZDX views.
+- **TUI deprecated** — it keeps working, but new features are web-only.
+
+Earlier releases:
 
 - **3.6.4** — a security maintenance release. `python-jose` is replaced by PyJWT, dependencies are updated, and image builds now use digest-pinned base images and a hashed lockfile.
-- **3.6.2** — a security maintenance release. Docker images now exclude the CA roots distrusted after the eMudhra key compromise, and certifi 2026.10.23 is required; redeploy to pick this up. The plugin branch picker offers `fix/` branches as well as `feature/`.
-- **3.6.1** — a maintenance release. ZPA import reads every page instead of the first 20 objects, a failed fetch no longer marks a resource type deleted, update checks read GitHub releases, and `zs-config` works inside the container. The PyPI package is deprecated.
+- **3.6.2** — a security maintenance release. Docker images now exclude the CA roots distrusted after the eMudhra key compromise, and certifi 2026.10.23 is required; redeploy to pick this up.
+- **3.6.1** — a maintenance release. ZPA import reads every page, a failed fetch no longer marks a resource type deleted, and `zs-config` works inside the container.
 - **3.6.0** — scheduled cross-tenant sync resolves every rule reference against the target, and a synced rule brings the objects it depends on.
 
 The v3.5.x highlights:
@@ -27,7 +35,7 @@ The v3.5.x highlights:
 - **Fixes** — a background job and an HTTP request can now use the database at the same time, a delta push reports the manual steps it leaves behind, and the apply modal no longer looks stuck on the last resource pushed while the re-import runs.
 
 > [!NOTE]
-> **Heads-up:** the TUI will be formally deprecated in **v4.0.0**. It keeps working throughout 3.x, but new features are web-only from here — see [TUI Features](#tui-features).
+> **Heads-up:** the TUI is deprecated as of **v4.0.0**. It keeps working, but new features are web-only — see [TUI Features](#tui-features).
 
 ---
 
@@ -151,10 +159,14 @@ These ZIA areas are imported and shown read-only. They are included in tenant co
 
 An area your tenant is not subscribed to, or has not configured, is labeled as unavailable. Credential-like values are redacted at import. Run an import after upgrading to populate these views.
 
+**Policy & Traffic Path Simulator** — a tenant workspace tab that evaluates a destination against imported ZCC, ZPA and ZIA policy for a chosen OS, app profile and location, showing the path and the result of each policy engine. Runs from the local cache; URL categories are looked up live from ZIA and cached for 10 minutes.
+
+**Terraform Export** — download a best-effort `.tf` file for ZIA or ZPA from the bottom of its tab. Secrets are emitted as sensitive variables.
+
 **Tenant Comparison** — compare the imported ZIA or ZPA configuration of two tenants. Objects are matched by what they do, so renames and description edits are reported separately from functional differences. Download the report as HTML, or print it to PDF.
 
 **ZPA — Private Access**
-App Connectors, Service Edges, Application Segments, Segment Groups, Browser Access Certificates, PRA Portals
+App Connectors, Service Edges, Application Segments (CSV template and bulk create), Segment Groups, Browser Access Certificates, PRA Portals, and read-only views of further imported areas (policy types, and 47 other resource types; an area your tenant lacks is labeled unavailable)
 
 **ZDX — Digital Experience**
 Device Search and detail (health, events, applications, web probes, cloud path, deep traces), User Lookup, Application Scores, Alerts, Software Inventory. Live data; how far back you can look depends on your ZDX subscription.
@@ -186,7 +198,7 @@ User Management, Groups (local or SCIM-provisioned; membership, role mapping, te
 ## TUI Features
 
 > [!IMPORTANT]
-> **The TUI will be formally deprecated in v4.0.0.** New functionality is being built for the web interface only, and the TUI is no longer kept at feature parity — SSO, SCIM provisioning, Let's Encrypt issuance, SSL configuration, and scheduled tasks are web-only. Nothing is removed in the 3.x line and the TUI keeps working; both interfaces call the same service layer, so no backend capability is exclusive to the terminal. If a TUI-only workflow matters to you, please open an issue.
+> **The TUI is deprecated as of v4.0.0.** New functionality is being built for the web interface only, and the TUI is no longer kept at feature parity — SSO, SCIM provisioning, Let's Encrypt issuance, SSL configuration, and scheduled tasks are web-only. Nothing is removed in 4.0.0 and the TUI keeps working; both interfaces call the same service layer, so no backend capability is exclusive to the terminal. If a TUI-only workflow matters to you, please open an issue.
 
 - **ZPA** — App Connectors & Groups (full CRUD), Application Segments (list/search/enable-disable/bulk-create from CSV), Segment Groups, Access Policy (export/import-sync from CSV with dry-run and bulk reorder), PRA Portals & Consoles, Service Edges, Certificate Management, Identity & Directory (SAML, SCIM), reference exports
 - **ZIA** — URL Filtering, URL Categories, Security Policy (allowlist/denylist), URL Lookup, Firewall Policy (L4/DNS/IPS — list/search/enable-disable/CSV export/sync), SSL Inspection, Traffic Forwarding, Locations, Users, DLP Engines/Dictionaries/Web Rules, Cloud App Control (full CRUD), Config Snapshots, Apply Snapshot from Another Tenant, IP Group Management (full CRUD + CSV), Activation
