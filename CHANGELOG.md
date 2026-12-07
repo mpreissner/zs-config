@@ -11,7 +11,7 @@ All notable changes to this project will be documented in this file.
 - **Broader ZDX views** — device health, events, applications, web probes and cloud path; application scores; alerts; software inventory; department and location filters. Deep traces can be started, viewed and stopped from the web.
 - **Broader ZIA import** — 65 more resource types are imported and shown read-only in the ZIA tab. Run an import to populate them.
 - **Tenant comparison** — compare ZIA or ZPA configuration between two tenants and download the report.
-- **More ZCC views** — application profiles, company info, admin users, device cleanup and group entitlements are shown read-only in the ZCC tab.
+- **More ZCC views** — company info, admin users, device cleanup and group entitlements are shown read-only in the ZCC tab.
 
 ### Changed
 

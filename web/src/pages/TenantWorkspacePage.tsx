@@ -156,7 +156,6 @@ import {
   listFailOpenPolicies,
   getWebPrivacy,
   listAdminUsers as listZccAdminUsers,
-  listApplicationProfiles,
   getCompanyInfo,
   getDeviceCleanup,
   getZpaEntitlements,
@@ -8486,15 +8485,6 @@ function ZccTab({
       <SectionGroup title="Policy" isOpen={!!groups.policy} onToggle={() => toggleGroup("policy")}>
         <Accordion title="App Profiles (Web Policies)" isOpen={!!open.webPolicies} onToggle={() => toggle("webPolicies")}>
           <AppProfilesSection tenantName={tenant.name} isOpen={!!open.webPolicies} />
-        </Accordion>
-        <Accordion title="Application Profiles" isOpen={!!open.applicationProfiles} onToggle={() => toggle("applicationProfiles")}>
-          <ZccRecordListSection
-            queryKey={["zcc-application-profiles", tenant.name]}
-            queryFn={() => listApplicationProfiles(tenant.name)}
-            isOpen={!!open.applicationProfiles}
-            emptyMessage="No application profiles imported"
-            nameKeys={["name", "policyName"]}
-          />
         </Accordion>
         <Accordion title="Bypass App Services" isOpen={!!open.webAppServices} onToggle={() => toggle("webAppServices")}>
           <ZccReadOnlySection<ZccWebAppService>

@@ -173,9 +173,6 @@ export const getWebPrivacy = (tenant: string): Promise<ZccWebPrivacy> =>
 export const listAdminUsers = (tenant: string): Promise<ZccRecord[]> =>
   apiFetch<ZccRecord[]>(`${base(tenant)}/admin-users`);
 
-export const listApplicationProfiles = (tenant: string): Promise<ZccRecord[]> =>
-  apiFetch<ZccRecord[]>(`${base(tenant)}/application-profiles`);
-
 export const getCompanyInfo = (tenant: string): Promise<ZccRecord> =>
   apiFetch<ZccRecord>(`${base(tenant)}/company-info`);
 
