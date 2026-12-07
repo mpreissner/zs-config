@@ -168,6 +168,11 @@ import {
   listAdminRoles,
   listFailOpenPolicies,
   getWebPrivacy,
+  listAdminUsers as listZccAdminUsers,
+  getCompanyInfo,
+  getDeviceCleanup,
+  getZpaEntitlements,
+  getZdxEntitlements,
   listIpAppsPredefined,
   listIpAppsCustom,
   listProcessApps,
@@ -190,18 +195,14 @@ import {
   ZccWebPrivacy,
   ZccIpApp,
   ZccProcessApp,
+  ZccRecord,
   TrafficProfile,
   TunnelMode,
   ZccSnapshot,
   ZccDiffEntry,
   ZccRestoreResponse,
 } from "../api/zcc";
-import {
-  searchDevices as searchZdxDevices,
-  lookupUsers as lookupZdxUsers,
-  ZdxDevice,
-  ZdxUser,
-} from "../api/zdx";
+import ZdxTab from "../components/zdx/ZdxTab";
 import {
   listUsers as listZidUsers,
   listGroups as listZidGroups,
@@ -218,6 +219,7 @@ import { cancelJob, fetchActiveImportJob } from "../api/jobs";
 import LoadingSpinner from "../components/LoadingSpinner";
 import ErrorMessage from "../components/ErrorMessage";
 import Accordion from "../components/Accordion";
+import ImportedAccordions, { IMPORTED_FAMILIES, IMPORTED_ZPA_FAMILIES } from "../components/ImportedResources";
 import CopyButton from "../components/CopyButton";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { useActiveTenant } from "../context/ActiveTenantContext";
@@ -5134,149 +5136,6 @@ function IdentitySection({ tenantName, isOpen }: { tenantName: string; isOpen: b
   );
 }
 
-// ── ZDX sections ──────────────────────────────────────────────────────────────
-
-function ZdxDeviceSearchSection({ tenantName, isOpen }: { tenantName: string; isOpen: boolean }) {
-  const [query, setQuery] = useState("");
-  const [hours, setHours] = useState(2);
-  const [submitted, setSubmitted] = useState(false);
-
-  const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ["zdx-devices", tenantName, query, hours],
-    queryFn: () => searchZdxDevices(tenantName, query || undefined, hours),
-    enabled: isOpen && submitted,
-  });
-
-  function handleSearch(e: React.FormEvent) {
-    e.preventDefault();
-    setSubmitted(true);
-    refetch();
-  }
-
-  if (!isOpen) return null;
-
-  return (
-    <div className="space-y-4">
-      <form onSubmit={handleSearch} className="flex items-end gap-3 flex-wrap">
-        <div>
-          <label className="block text-xs font-medium text-gray-600 mb-1">Search query</label>
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Device name or user..."
-            className="border border-gray-300 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-zs-500"
-          />
-        </div>
-        <div>
-          <label className="block text-xs font-medium text-gray-600 mb-1">Time range (hours)</label>
-          <select
-            value={hours}
-            onChange={(e) => setHours(Number(e.target.value))}
-            className="border border-gray-300 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-zs-500"
-          >
-            {[1, 2, 6, 12, 24, 48].map((h) => (
-              <option key={h} value={h}>{h}h</option>
-            ))}
-          </select>
-        </div>
-        <button
-          type="submit"
-          className="px-3 py-1.5 text-xs rounded-md bg-zs-500 hover:bg-zs-600 text-white"
-        >
-          Search
-        </button>
-      </form>
-      {isLoading && <LoadingSpinner />}
-      {error && <ErrorMessage message={error instanceof Error ? error.message : "Search failed"} />}
-      {data && (
-        <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-gray-200 text-sm">
-            <thead className="bg-gray-50">
-              <tr>
-                <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">ID</th>
-                <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Name</th>
-                <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">User</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100 bg-white">
-              {data.map((d: ZdxDevice, i: number) => (
-                <tr key={d.id ?? i}>
-                  <td className="px-3 py-2 font-mono text-xs text-gray-500">{d.id ?? "-"}</td>
-                  <td className="px-3 py-2 text-gray-900">{d.name ?? "-"}</td>
-                  <td className="px-3 py-2 text-gray-600">{d.user ?? "-"}</td>
-                </tr>
-              ))}
-              {data.length === 0 && (
-                <tr><td colSpan={3} className="px-3 py-4 text-center text-gray-400">No results</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function ZdxUserLookupSection({ tenantName, isOpen }: { tenantName: string; isOpen: boolean }) {
-  const [query, setQuery] = useState("");
-  const [submitted, setSubmitted] = useState(false);
-
-  const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ["zdx-users", tenantName, query],
-    queryFn: () => lookupZdxUsers(tenantName, query || undefined),
-    enabled: isOpen && submitted,
-  });
-
-  function handleSearch(e: React.FormEvent) {
-    e.preventDefault();
-    setSubmitted(true);
-    refetch();
-  }
-
-  if (!isOpen) return null;
-
-  return (
-    <div className="space-y-4">
-      <form onSubmit={handleSearch} className="flex items-end gap-3">
-        <div className="flex-1">
-          <label className="block text-xs font-medium text-gray-600 mb-1">Search users</label>
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Username or email..."
-            className="w-full border border-gray-300 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-zs-500"
-          />
-        </div>
-        <button
-          type="submit"
-          className="px-3 py-1.5 text-xs rounded-md bg-zs-500 hover:bg-zs-600 text-white"
-        >
-          Search
-        </button>
-      </form>
-      {isLoading && <LoadingSpinner />}
-      {error && <ErrorMessage message={error instanceof Error ? error.message : "Lookup failed"} />}
-      {data && (
-        <ul className="divide-y divide-gray-100 border border-gray-200 rounded-md">
-          {data.map((u: ZdxUser, i: number) => (
-            <li key={u.id ?? i} className="px-3 py-2 text-sm">
-              <span className="font-medium text-gray-900">{u.name ?? u.email ?? u.id ?? "Unknown"}</span>
-              {u.email && u.name && (
-                <span className="ml-2 text-gray-500 font-mono text-xs">{u.email}</span>
-              )}
-            </li>
-          ))}
-          {data.length === 0 && (
-            <li className="px-3 py-4 text-center text-gray-400 text-sm">No results</li>
-          )}
-        </ul>
-      )}
-    </div>
-  );
-}
-
 // ── ZCC sections ──────────────────────────────────────────────────────────────
 
 const OS_TYPE_LABELS: Record<number, string> = {
@@ -5580,6 +5439,76 @@ function ZccReadOnlySection<T extends { id?: string; name?: string }>({
           {data.length === 0 && (
             <tr><td colSpan={2} className="px-3 py-4 text-center text-gray-400">{emptyMessage}</td></tr>
           )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+const zccCell = (v: unknown): ReactNode => {
+  if (v === null || v === undefined || v === "") return <span className="text-gray-400">-</span>;
+  if (typeof v === "object") {
+    return <pre className="font-mono text-xs whitespace-pre-wrap break-all">{JSON.stringify(v, null, 2)}</pre>;
+  }
+  return String(v);
+};
+
+// One row per object, with the full imported record on demand.
+function ZccRecordListSection({ queryKey, queryFn, isOpen, emptyMessage, nameKeys }: {
+  queryKey: unknown[];
+  queryFn: () => Promise<ZccRecord[]>;
+  isOpen: boolean;
+  emptyMessage: string;
+  nameKeys: string[];
+}) {
+  const { data, isLoading, error } = useQuery({ queryKey, queryFn, enabled: isOpen });
+  if (isLoading) return <LoadingSpinner />;
+  if (error) return <ErrorMessage message={error instanceof Error ? error.message : "Failed to load"} />;
+  if (!data) return null;
+  if (data.length === 0) return <p className="text-sm text-gray-400 px-3 py-4">{emptyMessage}</p>;
+  return (
+    <div className="divide-y divide-gray-100 bg-white text-sm">
+      {data.map((item, i) => (
+        <details key={String(item.zcc_key ?? item.id ?? i)} className="px-3 py-2">
+          <summary className="cursor-pointer text-gray-900">
+            {String(nameKeys.map((k) => item[k]).find(Boolean) ?? item.id ?? "-")}
+            {!!item.deviceType && <span className="text-gray-400 text-xs"> ({String(item.deviceType)})</span>}
+          </summary>
+          <div className="mt-2">{zccCell(item)}</div>
+        </details>
+      ))}
+    </div>
+  );
+}
+
+// Setting/value table for the single-object resources.
+function ZccSettingsSection({ queryKey, queryFn, isOpen, emptyMessage }: {
+  queryKey: unknown[];
+  queryFn: () => Promise<ZccRecord>;
+  isOpen: boolean;
+  emptyMessage: string;
+}) {
+  const { data, isLoading, error } = useQuery({ queryKey, queryFn, enabled: isOpen });
+  if (isLoading) return <LoadingSpinner />;
+  if (error) return <ErrorMessage message={error instanceof Error ? error.message : "Failed to load"} />;
+  const rows = Object.entries(data ?? {}).filter(([k]) => k !== "id" && k !== "name");
+  if (rows.length === 0) return <p className="text-sm text-gray-400 px-3 py-4">{emptyMessage}</p>;
+  return (
+    <div className="overflow-x-auto">
+      <table className="min-w-full divide-y divide-gray-200 text-sm">
+        <thead className="bg-gray-50">
+          <tr>
+            <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Setting</th>
+            <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Value</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-gray-100 bg-white">
+          {rows.map(([k, v]) => (
+            <tr key={k}>
+              <td className="px-3 py-2 text-gray-600 font-medium align-top">{k}</td>
+              <td className="px-3 py-2 text-gray-900">{zccCell(v)}</td>
+            </tr>
+          ))}
         </tbody>
       </table>
     </div>
@@ -6021,8 +5950,11 @@ function ImportProductModal({
   const isDone = jobStatus === "done";
 
   useEffect(() => {
-    if (isDone) qc.invalidateQueries({ queryKey: ["tenant", tenant.id] });
-  }, [isDone, qc, tenant.id]);
+    if (!isDone) return;
+    qc.invalidateQueries({ queryKey: ["tenant", tenant.id] });
+    qc.invalidateQueries({ queryKey: ["zia-imported", tenant.name] });
+    qc.invalidateQueries({ queryKey: ["zpa-imported", tenant.name] });
+  }, [isDone, qc, tenant.id, tenant.name]);
 
   const err = mutErr ?? streamError;
 
@@ -7287,6 +7219,7 @@ function ZiaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="URL & Cloud App Control Advanced Settings" isOpen={!!open.cloudAppAdvanced} onToggle={() => toggle("cloudAppAdvanced")}>
           <CloudAppAdvancedSettingsSection tenantName={tenant.name} isOpen={!!open.cloudAppAdvanced} />
         </Accordion>
+        <ImportedAccordions tenantName={tenant.name} families={IMPORTED_FAMILIES.webFilter} />
       </SectionGroup>
 
       {/* Traffic Forwarding */}
@@ -7297,6 +7230,7 @@ function ZiaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="PAC Files" isOpen={!!open.pacFiles} onToggle={() => toggle("pacFiles")}>
           <PacFilesSection tenantName={tenant.name} isOpen={!!open.pacFiles} />
         </Accordion>
+        <ImportedAccordions tenantName={tenant.name} families={IMPORTED_FAMILIES.trafficFwd} />
       </SectionGroup>
 
       {/* Network Security */}
@@ -7316,6 +7250,12 @@ function ZiaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="IPS Rules" isOpen={!!open.ipsRules} onToggle={() => toggle("ipsRules")}>
           <FirewallIpsRulesSection tenantName={tenant.name} isOpen={!!open.ipsRules} />
         </Accordion>
+        <ImportedAccordions tenantName={tenant.name} families={IMPORTED_FAMILIES.networkSec} />
+      </SectionGroup>
+
+      {/* Threat Protection */}
+      <SectionGroup title="Threat Protection" isOpen={!!groups.threat} onToggle={() => toggleGroup("threat")}>
+        <ImportedAccordions tenantName={tenant.name} families={IMPORTED_FAMILIES.threat} />
       </SectionGroup>
 
       {/* Identity & Access */}
@@ -7332,10 +7272,11 @@ function ZiaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="Groups" isOpen={!!open.groups} onToggle={() => toggle("groups")}>
           <GroupsSection tenantName={tenant.name} isOpen={!!open.groups} />
         </Accordion>
+        <ImportedAccordions tenantName={tenant.name} families={IMPORTED_FAMILIES.identity} />
       </SectionGroup>
 
       {/* DLP */}
-      <SectionGroup title="DLP" isOpen={!!groups.dlp} onToggle={() => toggleGroup("dlp")}>
+      <SectionGroup title="DLP & CASB" isOpen={!!groups.dlp} onToggle={() => toggleGroup("dlp")}>
         <Accordion title="DLP Engines" isOpen={!!open.dlpEngines} onToggle={() => toggle("dlpEngines")}>
           <DlpEnginesSection tenantName={tenant.name} isOpen={!!open.dlpEngines} />
         </Accordion>
@@ -7345,6 +7286,12 @@ function ZiaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="DLP Web Rules" isOpen={!!open.dlpWebRules} onToggle={() => toggle("dlpWebRules")}>
           <DlpWebRulesSection tenantName={tenant.name} isOpen={!!open.dlpWebRules} />
         </Accordion>
+        <ImportedAccordions tenantName={tenant.name} families={IMPORTED_FAMILIES.dlp} />
+      </SectionGroup>
+
+      {/* Administration */}
+      <SectionGroup title="Administration" isOpen={!!groups.admin} onToggle={() => toggleGroup("admin")}>
+        <ImportedAccordions tenantName={tenant.name} families={IMPORTED_FAMILIES.administration} />
       </SectionGroup>
 
       {/* Config Snapshots */}
@@ -7672,6 +7619,7 @@ function ZpaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="Service Edges" isOpen={!!open.serviceEdges} onToggle={() => toggle("serviceEdges")}>
           <ServiceEdgesSection tenantName={tenant.name} isOpen={!!open.serviceEdges} />
         </Accordion>
+        <ImportedAccordions product="zpa" tenantName={tenant.name} families={IMPORTED_ZPA_FAMILIES.infrastructure} />
       </SectionGroup>
 
       {/* Access Policy */}
@@ -7679,6 +7627,7 @@ function ZpaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="Access Policy Rules" isOpen={!!open.accessPolicyRules} onToggle={() => toggle("accessPolicyRules")}>
           <AccessPolicySection tenantName={tenant.name} isOpen={!!open.accessPolicyRules} />
         </Accordion>
+        <ImportedAccordions product="zpa" tenantName={tenant.name} families={IMPORTED_ZPA_FAMILIES.policy} />
       </SectionGroup>
 
       {/* Applications */}
@@ -7710,6 +7659,7 @@ function ZpaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="User Portals" isOpen={!!open.userPortals} onToggle={() => toggle("userPortals")}>
           <UserPortalsSection tenantName={tenant.name} isOpen={!!open.userPortals} />
         </Accordion>
+        <ImportedAccordions product="zpa" tenantName={tenant.name} families={IMPORTED_ZPA_FAMILIES.userPortals} />
       </SectionGroup>
 
       {/* PRA */}
@@ -7720,6 +7670,17 @@ function ZpaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="PRA Consoles" isOpen={!!open.praConsoles} onToggle={() => toggle("praConsoles")}>
           <PraConsolesSection tenantName={tenant.name} isOpen={!!open.praConsoles} />
         </Accordion>
+        <ImportedAccordions product="zpa" tenantName={tenant.name} families={IMPORTED_ZPA_FAMILIES.pra} />
+      </SectionGroup>
+
+      {/* AppProtection & Browser Isolation */}
+      <SectionGroup title="AppProtection & Browser Isolation" isOpen={!!groups.security} onToggle={() => toggleGroup("security")}>
+        <ImportedAccordions product="zpa" tenantName={tenant.name} families={IMPORTED_ZPA_FAMILIES.security} />
+      </SectionGroup>
+
+      {/* Administration */}
+      <SectionGroup title="Administration" isOpen={!!groups.admin} onToggle={() => toggleGroup("admin")}>
+        <ImportedAccordions product="zpa" tenantName={tenant.name} families={IMPORTED_ZPA_FAMILIES.administration} />
       </SectionGroup>
 
       {/* Config Snapshots */}
@@ -7732,31 +7693,6 @@ function ZpaTab({ tenant }: { tenant: Tenant }) {
       {/* Terraform Export */}
       <SectionGroup title="Terraform Export" isOpen={!!groups.terraform} onToggle={() => toggleGroup("terraform")}>
         <TerraformExportPanel tenant={tenant} product="zpa" />
-      </SectionGroup>
-    </div>
-  );
-}
-
-function ZdxTab({ tenant }: { tenant: Tenant }) {
-  const [groups, setGroups] = useState<Record<string, boolean>>({});
-  const [open, setOpen] = useState<Record<string, boolean>>({});
-  function toggleGroup(key: string) { setGroups((prev) => ({ ...prev, [key]: !prev[key] })); }
-  function toggle(key: string) { setOpen((prev) => ({ ...prev, [key]: !prev[key] })); }
-
-  return (
-    <div className="space-y-3">
-      {/* Devices */}
-      <SectionGroup title="Devices" isOpen={!!groups.devices} onToggle={() => toggleGroup("devices")}>
-        <Accordion title="Device Search" isOpen={!!open.deviceSearch} onToggle={() => toggle("deviceSearch")}>
-          <ZdxDeviceSearchSection tenantName={tenant.name} isOpen={!!open.deviceSearch} />
-        </Accordion>
-      </SectionGroup>
-
-      {/* Users */}
-      <SectionGroup title="Users" isOpen={!!groups.users} onToggle={() => toggleGroup("users")}>
-        <Accordion title="User Lookup" isOpen={!!open.userLookup} onToggle={() => toggle("userLookup")}>
-          <ZdxUserLookupSection tenantName={tenant.name} isOpen={!!open.userLookup} />
-        </Accordion>
       </SectionGroup>
     </div>
   );
@@ -8885,7 +8821,7 @@ function AppProfilesSection({
           </thead>
           <tbody className="divide-y divide-gray-100 bg-white">
             {data.map((policy: ZccWebPolicy, i: number) => {
-              const rowKey = String(policy.id ?? i);
+              const rowKey = String(policy.zcc_key ?? policy.id ?? i);
               const isExpanded = expandedId === rowKey;
 
               // Derived helpers from raw_config fields
@@ -8936,9 +8872,9 @@ function AppProfilesSection({
                         : <span className="text-gray-400 text-xs">-</span>}
                     </td>
                     <td className="px-3 py-2">
-                      {policy.id && (
+                      {(policy.zcc_key ?? policy.id) != null && (
                         <button
-                          onClick={() => setVisualizerPolicy({ id: String(policy.id), name: policy.name ?? String(policy.id) })}
+                          onClick={() => setVisualizerPolicy({ id: String(policy.zcc_key ?? policy.id), name: policy.name ?? String(policy.id) })}
                           className="text-xs text-zs-600 hover:text-zs-800 underline underline-offset-2 transition-colors"
                         >
                           Visualize Traffic Profile
@@ -9051,6 +8987,11 @@ function AppProfilesSection({
                             </div>
                           )}
 
+
+                          <details>
+                            <summary className="cursor-pointer text-gray-500 font-medium">Full policy record (includes policy token and passwords)</summary>
+                            <div className="mt-2">{zccCell(policy)}</div>
+                          </details>
                         </div>
                       </td>
                     </tr>
@@ -9160,6 +9101,47 @@ function ZccTab({
             queryFn={() => listAdminRoles(tenant.name)}
             isOpen={!!open.adminRoles}
             emptyMessage="No admin roles"
+          />
+        </Accordion>
+        <Accordion title="Company Info" isOpen={!!open.companyInfo} onToggle={() => toggle("companyInfo")}>
+          <ZccSettingsSection
+            queryKey={["zcc-company-info", tenant.name]}
+            queryFn={() => getCompanyInfo(tenant.name)}
+            isOpen={!!open.companyInfo}
+            emptyMessage="No company info imported"
+          />
+        </Accordion>
+        <Accordion title="Admin Users" isOpen={!!open.zccAdminUsers} onToggle={() => toggle("zccAdminUsers")}>
+          <ZccRecordListSection
+            queryKey={["zcc-admin-users", tenant.name]}
+            queryFn={() => listZccAdminUsers(tenant.name)}
+            isOpen={!!open.zccAdminUsers}
+            emptyMessage="No admin users imported"
+            nameKeys={["user_name", "name"]}
+          />
+        </Accordion>
+        <Accordion title="Device Cleanup" isOpen={!!open.deviceCleanup} onToggle={() => toggle("deviceCleanup")}>
+          <ZccSettingsSection
+            queryKey={["zcc-device-cleanup", tenant.name]}
+            queryFn={() => getDeviceCleanup(tenant.name)}
+            isOpen={!!open.deviceCleanup}
+            emptyMessage="No device cleanup settings imported"
+          />
+        </Accordion>
+        <Accordion title="ZPA Group Entitlements" isOpen={!!open.zpaEntitlements} onToggle={() => toggle("zpaEntitlements")}>
+          <ZccSettingsSection
+            queryKey={["zcc-entitlement-zpa", tenant.name]}
+            queryFn={() => getZpaEntitlements(tenant.name)}
+            isOpen={!!open.zpaEntitlements}
+            emptyMessage="No ZPA entitlements imported"
+          />
+        </Accordion>
+        <Accordion title="ZDX Group Entitlements" isOpen={!!open.zdxEntitlements} onToggle={() => toggle("zdxEntitlements")}>
+          <ZccSettingsSection
+            queryKey={["zcc-entitlement-zdx", tenant.name]}
+            queryFn={() => getZdxEntitlements(tenant.name)}
+            isOpen={!!open.zdxEntitlements}
+            emptyMessage="No ZDX entitlements imported"
           />
         </Accordion>
         <Accordion title="Fail Open Policy" isOpen={!!open.failOpenPolicy} onToggle={() => toggle("failOpenPolicy")}>
@@ -9534,12 +9516,12 @@ function ZccFailOpenPolicySection({ tenantName, isOpen }: { tenantName: string; 
   if (error) return <ErrorMessage message={error instanceof Error ? error.message : "Failed to load"} />;
   if (!data || data.length === 0) return <p className="text-sm text-gray-400 px-3 py-4">No fail open policy configured</p>;
   const p = data[0];
-  const rows: [string, string][] = [
+  const rows: [string, unknown][] = [
     ["Fail Open Enabled", (p as Record<string, unknown>)["enable_fail_open"] ? "Yes" : "No"],
     ["Active", p.active ? "Yes" : "No"],
     ...(Object.entries(p)
       .filter(([k]) => !["id", "name", "enable_fail_open", "active"].includes(k))
-      .map(([k, v]): [string, string] => [k, String(v ?? "-")])),
+      .map(([k, v]): [string, unknown] => [k, v])),
   ];
   return (
     <div className="overflow-x-auto">
@@ -9554,7 +9536,7 @@ function ZccFailOpenPolicySection({ tenantName, isOpen }: { tenantName: string; 
           {rows.map(([k, v]) => (
             <tr key={k}>
               <td className="px-3 py-2 text-gray-600 font-medium">{k}</td>
-              <td className="px-3 py-2 text-gray-900">{v}</td>
+              <td className="px-3 py-2 text-gray-900">{zccCell(v)}</td>
             </tr>
           ))}
         </tbody>
@@ -9586,7 +9568,7 @@ function ZccWebPrivacySection({ tenantName, isOpen }: { tenantName: string; isOp
           {rows.map(([k, v]) => (
             <tr key={k}>
               <td className="px-3 py-2 text-gray-600 font-medium">{k}</td>
-              <td className="px-3 py-2 text-gray-900">{String(v ?? "-")}</td>
+              <td className="px-3 py-2 text-gray-900">{zccCell(v)}</td>
             </tr>
           ))}
         </tbody>

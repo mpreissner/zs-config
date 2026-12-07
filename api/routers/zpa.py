@@ -81,6 +81,26 @@ def _get_db_service(tenant_name: str, user: AuthUser):
 
 
 # ------------------------------------------------------------------
+# Imported resources (read-only, DB only)
+# ------------------------------------------------------------------
+
+_IMPORTED_POLICY_TYPES = frozenset(
+    f"policy_{name}"
+    for name in ("capabilities", "clientless", "credential", "portal", "vpn", "redirection", "siem")
+)
+
+
+@router.get("/{tenant}/imported/{resource_type}")
+def list_imported_resources(tenant: str, resource_type: str, user: AuthUser = Depends(require_user)):
+    from services.zpa_extra_resources import EXTRA_BY_TYPE, list_imported
+
+    t = _get_db_context(tenant, user)
+    if resource_type not in EXTRA_BY_TYPE and resource_type not in _IMPORTED_POLICY_TYPES:
+        raise HTTPException(status_code=404, detail=f"Unknown resource type '{resource_type}'")
+    return list_imported(t.id, resource_type)
+
+
+# ------------------------------------------------------------------
 # Certificates
 # ------------------------------------------------------------------
 
@@ -279,7 +299,9 @@ def bulk_create_applications(
             status_code=409,
             detail="A ZPA import is running for this tenant; try again when it finishes",
         )
-    job_id, created = store.create_unique(f"zpa-bulk-segments:{svc.tenant_id}")
+    job_id, created = store.create_unique(
+        f"zpa-bulk-segments:{svc.tenant_id}", owner_id=user.user_id, tenant_ids=[svc.tenant_id]
+    )
     if not created:
         return {"job_id": job_id, "already_running": True}
 
@@ -798,7 +820,7 @@ def restore_zpa_snapshot(
 
     push = ZPAPushService(svc.client, svc.tenant_id)
     plan = push.classify_restore(snap_resources)
-    job_id = store.create()
+    job_id = store.create(owner_id=user.user_id, tenant_ids=[svc.tenant_id])
 
     def run():
         def on_progress(event: Dict[str, Any]) -> None:

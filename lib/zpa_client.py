@@ -1,6 +1,9 @@
 import json
+import re
+import time
 from typing import Dict, List, Optional
 
+import requests
 from zscaler import ZscalerClient
 
 from .auth import ZscalerAuth
@@ -83,6 +86,72 @@ class ZPAClient:
     original hand-rolled HTTP client so all callers remain unchanged.
     """
 
+    # ── Direct HTTP (types read as raw camelCase) ──────────────────────
+
+    def _zpa_request(self, method: str, path: str, params=None, json_body=None):
+        """Authenticated request that retries 429 up to 3 times.
+
+        The error message carries the response body so callers can tell an
+        unentitled feature from a real failure.
+        """
+        url = f"{self._oneapi_base_url}{path}"
+        for attempt in range(4):
+            # A token failure carries an HTTP status too; rewrap it so it is not
+            # mistaken for this endpoint being unavailable to the tenant.
+            try:
+                token = self.auth.get_token()
+            except requests.RequestException as exc:
+                raise RuntimeError(f"token request failed: {exc}") from exc
+            resp = requests.request(
+                method,
+                url,
+                headers={"Authorization": f"Bearer {token}"},
+                params=params,
+                json=json_body,
+                timeout=30,
+            )
+            if resp.status_code != 429 or attempt == 3:
+                break
+            # Retry-After may arrive as "13" or "13s".
+            wait = re.match(r"\d+", resp.headers.get("Retry-After", ""))
+            time.sleep(int(wait.group()) if wait else 2 ** (attempt + 1))
+        if not resp.ok:
+            raise requests.HTTPError(f"{resp.status_code} Error: {resp.text[:300]}", response=resp)
+        return resp.json() if resp.content else None
+
+    def zpa_get(self, path: str, params=None):
+        return self._zpa_request("GET", path, params=params)
+
+    def zpa_get_all(self, path: str, params=None) -> list:
+        """GET every page of a list endpoint, whether or not it wraps its pages."""
+        items: list = []
+        page = 1
+        while True:
+            data = self.zpa_get(path, {**(params or {}), "page": page, "pagesize": _MAX_PAGE_SIZE})
+            if isinstance(data, list):
+                return data
+            if not isinstance(data, dict) or not ({"list", "totalPages"} & data.keys()):
+                raise ValueError(f"expected a list from {path}")
+            items.extend(data.get("list") or [])
+            if page >= int(data.get("totalPages") or 0):
+                return items
+            page += 1
+
+    def zpa_search_all(self, path: str) -> list:
+        """POST search endpoints that are the only way to list their objects."""
+        items: list = []
+        page = 1
+        while True:
+            body = {
+                "sortBy": {"sortName": "name", "sortOrder": "ASC"},
+                "pageBy": {"page": page, "pageSize": 100, "validPage": 0, "validPageSize": 0},
+            }
+            data = self._zpa_request("POST", path, json_body=body) or {}
+            items.extend(data.get("list") or [])
+            if page >= int(data.get("totalPages") or 0):
+                return items
+            page += 1
+
     def __init__(
         self,
         auth: ZscalerAuth,
@@ -90,6 +159,7 @@ class ZPAClient:
         oneapi_base_url: str = "https://api.zsapi.net",
     ):
         self.auth = auth
+        self._oneapi_base_url = oneapi_base_url.rstrip("/")
         self.customer_id = customer_id
         sdk_config = {
             "clientId": auth.client_id,

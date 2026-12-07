@@ -228,12 +228,18 @@ def _serialize_task(task, last_run=None) -> Dict[str, Any]:
 
 def _check_task_access(task, user) -> None:
     """Check entitlement for source and all target tenants on a task."""
-    check_tenant_access(task.source_tenant_id, user)
+    for tid in _task_tenant_ids(task):
+        check_tenant_access(tid, user)
+
+
+def _task_tenant_ids(task) -> set:
+    """Every tenant a task reads from or writes to."""
+    ids = {task.source_tenant_id}
     if task.target_tenant_ids:
-        for tid in task.target_tenant_ids:
-            check_tenant_access(tid, user)
+        ids.update(task.target_tenant_ids)
     elif task.target_tenant_id is not None:
-        check_tenant_access(task.target_tenant_id, user)
+        ids.add(task.target_tenant_id)
+    return ids
 
 
 def _get_last_run(task_id: int):
@@ -303,12 +309,15 @@ def _serialize_run(run, include_errors: bool = False) -> Dict[str, Any]:
 
 @router.get("")
 def list_tasks(user: AuthUser = Depends(require_auth)):
-    """List all scheduled tasks with last-run summary and next-run time."""
+    """List the caller's scheduled tasks with last-run summary and next-run time."""
+    from services.group_service import effective_tenant_ids
     from services.scheduled_task_service import list_tasks as _list
 
-    tasks = _list()
+    entitled = effective_tenant_ids(user.user_id)
     result = []
-    for task in tasks:
+    for task in _list():
+        if not _task_tenant_ids(task) <= entitled:
+            continue
         last_run = _get_last_run(task.id)
         result.append(_serialize_task(task, last_run=last_run))
     return result
@@ -499,7 +508,7 @@ def trigger_task(task_id: int, user: AuthUser = Depends(require_auth)):
 
     _check_task_access(existing, user)
 
-    job_id = store.create()
+    job_id = store.create(owner_id=user.user_id, tenant_ids=_task_tenant_ids(existing))
 
     def run():
         from services.scheduled_sync_engine import run_task

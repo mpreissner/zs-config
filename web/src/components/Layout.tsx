@@ -267,6 +267,12 @@ export default function Layout({ children }: LayoutProps) {
             </NavLink>
           )}
 
+          {!isAdmin && (
+            <NavLink to="/compare" className={navLinkClass}>
+              Compare
+            </NavLink>
+          )}
+
           {/* Templates. A user always has the item; an admin gets it only while
               there is something there to deal with. GET /templates returns an
               admin nothing but the unowned rows — templates whose owner was

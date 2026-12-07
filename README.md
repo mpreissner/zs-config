@@ -135,16 +135,32 @@ Upload `zscaler.db` and `secret.key` from that directory. All schema migrations 
 All data is read from the local SQLite cache. Use **Import** in any product tab to refresh from the live API.
 
 **ZIA — Internet Access**
-Activation, URL Filtering, URL Categories, URL Lookup, Cloud App Instances, Tenancy Restrictions, Cloud App Rules, Advanced Settings, Allow/Deny Lists, Firewall Policy (with CSV export/sync), DNS Filter, IPS Rules, SSL Inspection, Forwarding Rules, Proxies/Proxy Gateways/Root Certificates, Users/Locations/Departments/Groups, DLP Engines/Dictionaries/Web Rules, Config Snapshots (save, restore with preview, delete), **Apply Snapshot from Another Tenant** (delta or wipe-first, with preview, streaming progress, mid-push stop and rollback), **Policy Templates** (create portable baselines from snapshots; select a scoped subset of resources — down to individual settings keys — or take the whole snapshot; preview included/stripped resources; per-template sharing to users or groups; apply to any tenant), **Scheduled Tasks** (cron-driven sync by resource type or label; fan-out to multiple target tenants; Import tasks for cache refresh without mutation)
+Activation, URL Filtering, URL Categories, URL Lookup, Cloud App Instances, Tenancy Restrictions, Cloud App Rules, Advanced Settings, Allow/Deny Lists, Firewall Policy (with CSV export/sync), DNS Filter, IPS Rules, SSL Inspection, Forwarding Rules, Proxies/Proxy Gateways/Root Certificates, Users/Locations/Departments/Groups, DLP Engines/Dictionaries/Web Rules, **read-only views** of further imported areas (listed below), Config Snapshots (save, restore with preview, delete), **Apply Snapshot from Another Tenant** (delta or wipe-first, with preview, streaming progress, mid-push stop and rollback), **Policy Templates** (create portable baselines from snapshots; select a scoped subset of resources — down to individual settings keys — or take the whole snapshot; preview included/stripped resources; per-template sharing to users or groups; apply to any tenant), **Scheduled Tasks** (cron-driven sync by resource type or label; fan-out to multiple target tenants; Import tasks for cache refresh without mutation)
+
+These ZIA areas are imported and shown read-only. They are included in tenant comparison, and are not pushed by snapshots, templates, or sync.
+
+| Web UI group | Imported resources |
+|---|---|
+| Threat Protection | Advanced Threat Protection settings, security exceptions and malicious URLs; malware protection; sandbox and mobile threat settings |
+| URL Filtering & Cloud App Controls | File type rules and custom file types, FTP control, browser isolation profiles, adaptive access profiles and rules, HTTP header profiles |
+| Traffic Forwarding | ZPA gateways, dedicated IP gateways, extranets, DC exclusions, Virtual ZEN clusters and nodes |
+| Network Security | IPv6 settings, groups and DNS64/NAT64 prefixes; DNS gateways, DNS application groups, time windows |
+| Identity & Access | Authentication settings, authentication-exempted URLs, password expiry |
+| DLP & CASB | CASB DLP and malware rules, email DLP rules, endpoint DLP rules, resources and applications, notification templates, ICAP servers, incident receivers, IDM profiles, EDM schemas, Web DLP options |
+| Administration | Alerts, NSS servers, feeds and collectors, end user notifications, confirmation templates, remote assistance, intermediate CA certificates, integration partners, risk and email recipient profiles, subscriptions |
+
+An area your tenant is not subscribed to, or has not configured, is labeled as unavailable. Credential-like values are redacted at import. Run an import after upgrading to populate these views.
+
+**Tenant Comparison** — compare the imported ZIA or ZPA configuration of two tenants. Objects are matched by what they do, so renames and description edits are reported separately from functional differences. Download the report as HTML, or print it to PDF.
 
 **ZPA — Private Access**
 App Connectors, Service Edges, Application Segments, Segment Groups, Browser Access Certificates, PRA Portals
 
 **ZDX — Digital Experience**
-Device Search (health metrics), User Lookup (ZDX score, device count)
+Device Search and detail (health, events, applications, web probes, cloud path, deep traces), User Lookup, Application Scores, Alerts, Software Inventory. Live data; how far back you can look depends on your ZDX subscription.
 
 **ZCC — Client Connector**
-All Devices (list/search/OTP), Trusted Networks, Forwarding Profiles, App Profiles, Bypass App Services
+All Devices (list/search/OTP), Trusted Networks, Forwarding Profiles, App Profiles, Application Profiles, Bypass App Services, IP and Process Apps, Company Info, Admin Users and Roles, Device Cleanup, Group Entitlements, Fail Open, Web Privacy, Config Snapshots
 
 **ZIdentity**
 Users, Groups (with members), API Clients (details and secrets)
@@ -177,7 +193,7 @@ User Management, Groups (local or SCIM-provisioned; membership, role mapping, te
 - **ZCC** — Devices (list/search/remove/OTP/password lookup/CSV export), Trusted Networks, Forwarding Profiles, Admin Users, Entitlements, App Profiles, Bypass App Definitions
 - **ZDX** — Device health, app performance, user lookup, application scores, deep trace
 - **ZIdentity** — Users (list/search/reset-password/set-password/skip-MFA), Groups, API Clients
-- **Config Import** — 27 ZPA + 42 ZIA + 6 ZCC resource types into a local SQLite cache with SHA-256 change detection
+- **Config Import** — 28 ZPA + 118 ZIA + 17 ZCC resource types into a local SQLite cache with SHA-256 change detection
 - **Config Snapshots** — save, compare (field-level diff), restore (ZIA only, wipe-or-delta, cross-tenant), delete
 - **Audit Log** — immutable record of every operation with full-text search
 - **Encryption at rest** — full SQLite database encryption via SQLCipher (AES-256-CBC); tenant secrets additionally encrypted at the column level (Fernet/AES-256-GCM/ChaCha20); key rotation, FIPS mode, and auto-rotation available via Admin Settings or TUI

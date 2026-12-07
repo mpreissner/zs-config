@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Depends, UploadFile, File
 from pydantic import BaseModel
 
 from api.schemas.zia import UrlLookupRequest
-from api.dependencies import require_auth, AuthUser
+from api.dependencies import require_auth, require_user, check_tenant_access, AuthUser
 
 router = APIRouter()
 
@@ -52,6 +52,26 @@ def activate(tenant: str, user: AuthUser = Depends(require_auth)):
         return _get_service(tenant, user).activate()
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# ------------------------------------------------------------------
+# Import-only resource types (read from the database)
+# ------------------------------------------------------------------
+
+
+@router.get("/{tenant}/imported/{resource_type}")
+def list_imported_resources(tenant: str, resource_type: str, user: AuthUser = Depends(require_user)):
+    """List imported records of a read-only resource type."""
+    from services.config_service import get_tenant
+    from services.zia_extra_resources import IMPORT_ONLY_TYPES, list_imported
+
+    record = get_tenant(tenant)
+    if not record:
+        raise HTTPException(status_code=404, detail=f"Tenant '{tenant}' not found")
+    check_tenant_access(record.id, user)
+    if resource_type not in IMPORT_ONLY_TYPES:
+        raise HTTPException(status_code=404, detail="Unknown resource type")
+    return list_imported(record.id, resource_type)
 
 
 # ------------------------------------------------------------------
@@ -936,7 +956,7 @@ def preview_snapshot_restore(tenant: str, snapshot_id: int, user: AuthUser = Dep
 
     svc = _get_service(tenant, user)
     snap = _load_zia_snapshot(svc.tenant_id, snapshot_id)
-    job_id = store.create()
+    job_id = store.create(owner_id=user.user_id, tenant_ids=[svc.tenant_id])
 
     def run():
         try:
@@ -1021,7 +1041,7 @@ def restore_snapshot(
     body = body or SnapshotRestoreRequest()
     svc = _get_service(tenant, user)
     snap = _load_zia_snapshot(svc.tenant_id, snapshot_id)
-    job_id = store.create()
+    job_id = store.create(owner_id=user.user_id, tenant_ids=[svc.tenant_id])
 
     def run():
         service = ZIAPushService(svc.client, tenant_id=svc.tenant_id)
