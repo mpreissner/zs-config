@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 - **Broader ZDX views** — device health, events, applications, web probes and cloud path; application scores; alerts; software inventory; department and location filters. Deep traces can be started, viewed and stopped from the web.
 - **Broader ZIA import** — 65 more resource types are imported and shown read-only in the ZIA tab. Run an import to populate them.
 - **Tenant comparison** — compare ZIA or ZPA configuration between two tenants and download the report.
+- **Policy & Traffic Path Simulator** — a new tenant workspace tab that evaluates a destination against imported ZCC, ZPA and ZIA policy for a chosen OS, app profile and location, with a path diagram and expandable per-engine results. Built on the traffic simulator contributed by [@jpeavy-zs](https://github.com/jpeavy-zs) in #129.
 - **More ZCC views** — company info, admin users, device cleanup and group entitlements are shown read-only in the ZCC tab.
 
 ### Changed
