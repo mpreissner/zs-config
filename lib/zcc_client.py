@@ -1,5 +1,6 @@
+import json
 import time
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 import requests
 from zscaler import ZscalerClient
@@ -58,6 +59,68 @@ _REG_STATE_SDK: Dict[int, str] = {
 }
 
 
+_PAGE_SIZE = 100
+_DEVICE_PAGE_SIZE = 500
+_MAX_PAGES = 500
+# ZCC's default page size.  A shorter page is the last one, so no further request
+# is spent confirming it (the API allows about 100 calls an hour).
+_SHORT_PAGE = 50
+_RATE_LIMIT_RETRIES = 3
+_MAX_RETRY_WAIT = 30
+
+
+class PartialFetchError(RuntimeError):
+    """Part of a list could not be read.
+
+    ``records`` holds what was read, so callers can store it without treating
+    anything missing from it as deleted.
+    """
+
+    def __init__(self, records: List[Dict], message: str):
+        super().__init__(message)
+        self.records = records
+
+
+def _is_refusal(exc) -> bool:
+    return "401" in str(exc) or "403" in str(exc)
+
+
+def _paginate(fetch_page: Callable) -> List[Dict]:
+    """Read every page.  fetch_page(page) returns (items, total_or_None).
+
+    The loop ends on a short page, on reaching the total, or when a page adds
+    nothing new (some endpoints ignore ``page`` and repeat themselves).  Devices
+    are compared by udid, everything else whole because ids are not unique
+    (every Default policy has id 0).
+    """
+    seen: set = set()
+    records: List[Dict] = []
+    for page in range(1, _MAX_PAGES + 1):
+        items, total = fetch_page(page)
+        added = 0
+        for item in items:
+            key = item.get("udid") or json.dumps(item, sort_keys=True, default=str)
+            if key not in seen:
+                seen.add(key)
+                records.append(item)
+                added += 1
+        if (
+            not added
+            or len(items) < _SHORT_PAGE
+            or (total is not None and len(records) >= total)
+        ):
+            return records
+    raise PartialFetchError(records, f"stopped after {_MAX_PAGES} pages")
+
+
+def _identity(item: Dict, device_type) -> Optional[str]:
+    """Unique key for a policy: its id, or OS plus id for the id-0 defaults."""
+    pid = item.get("id")
+    if pid is None:
+        return None
+    return str(pid) if pid not in (0, "0", "0.0", "") else f"{device_type}:{pid}"
+
+
 def _unwrap(result, resp, err):
     if err:
         raise RuntimeError(str(err))
@@ -91,11 +154,7 @@ def _to_camel_dict(obj) -> dict:
     contaminates resp.get_body() with non-serialisable SDK model instances.
     """
     if hasattr(obj, "request_format"):
-        return {
-            k: _to_camel_dict(v)
-            for k, v in obj.request_format().items()
-            if v is not None
-        }
+        return {k: _to_camel_dict(v) for k, v in obj.request_format().items() if v is not None}
     if isinstance(obj, dict):
         return {k: _to_camel_dict(v) for k, v in obj.items() if v is not None}
     if isinstance(obj, list):
@@ -158,14 +217,72 @@ class ZCCClient:
         return self._token
 
     def _direct_get(self, path: str, params: Optional[dict] = None) -> Dict:
-        resp = requests.get(
-            f"{self._zcc_base}/{path}",
-            headers={"Authorization": f"Bearer {self._get_token()}"},
-            params=params,
-            timeout=15,
-        )
+        for attempt in range(_RATE_LIMIT_RETRIES + 1):
+            resp = requests.get(
+                f"{self._zcc_base}/{path}",
+                headers={"Authorization": f"Bearer {self._get_token()}"},
+                params=params,
+                timeout=15,
+            )
+            if resp.status_code != 429 or attempt == _RATE_LIMIT_RETRIES:
+                break
+            reset = resp.headers.get("Retry-After") or resp.headers.get("x-ratelimit-reset")
+            try:
+                wait = float(reset)
+            except (TypeError, ValueError):
+                wait = 2.0 ** (attempt + 1)
+            if wait > _MAX_RETRY_WAIT:
+                break  # the hourly quota is spent; retrying only wastes calls
+            time.sleep(max(wait, 0))
         resp.raise_for_status()
         return resp.json() if resp.content else {}
+
+    def _sdk_list(
+        self,
+        method: Callable,
+        params: Optional[dict] = None,
+        page_size: int = _PAGE_SIZE,
+    ) -> List[Dict]:
+        """Read every page of an SDK list method."""
+
+        def fetch(page):
+            query = {**(params or {}), "page": page, "pageSize": page_size}
+            result, resp, err = method(query_params=query)
+            return _to_dicts(_unwrap(result, resp, err)), None
+
+        return _paginate(fetch)
+
+    def _direct_list(
+        self, path: str, key: Optional[str] = None, params: Optional[dict] = None
+    ) -> List[Dict]:
+        """Read every page of a raw list endpoint.
+
+        key names the array inside the response object.  A response without it
+        is an error, not an empty list, so a changed shape never deletes rows.
+        """
+
+        def fetch(page):
+            data = self._direct_get(
+                path, params={**(params or {}), "page": page, "pageSize": _PAGE_SIZE}
+            )
+            if isinstance(data, list):
+                return data, None
+            if data == {}:
+                return [], None
+            wrapper = key or "list"
+            if not isinstance(data, dict) or not isinstance(data.get(wrapper), list):
+                raise RuntimeError(f"{path}: response has no '{wrapper}' list")
+            return data[wrapper], data.get("totalCount")
+
+        return _paginate(fetch)
+
+    @staticmethod
+    def _add_raw_fields(records: List[Dict], raw: List[Dict], key: str, fields: tuple) -> None:
+        """Copy fields the SDK models drop from the raw records onto the SDK ones."""
+        by_key = {str(r.get(key)): r for r in raw if isinstance(r, dict) and r.get(key) is not None}
+        for record in records:
+            source = by_key.get(str(record.get(key)), {})
+            record.update({f: source[f] for f in fields if f in source})
 
     def _direct_put(self, path: str, json: Optional[dict] = None) -> Dict:
         resp = requests.put(
@@ -195,15 +312,18 @@ class ZCCClient:
         self,
         username: Optional[str] = None,
         os_type: Optional[int] = None,
-        page_size: int = 500,
+        page_size: int = _DEVICE_PAGE_SIZE,
     ) -> List[Dict]:
-        params: Dict = {"page_size": page_size}
+        params: Dict = {}
         if username:
             params["username"] = username
         if os_type is not None:
             params["os_type"] = _OS_TYPE_SDK.get(os_type, str(os_type))
-        result, resp, err = self._sdk.zcc.devices.list_devices(query_params=params)
-        return _to_dicts(_unwrap(result, resp, err))
+        records = self._sdk_list(self._sdk.zcc.devices.list_devices, params, page_size)
+        if records and not username and os_type is None:
+            raw = self._direct_list("getDevices")
+            self._add_raw_fields(records, raw, "udid", ("unifiedTunnelStatus",))
+        return records
 
     def get_device_details(
         self,
@@ -272,7 +392,9 @@ class ZCCClient:
         if os_types:
             params["os_types"] = [_OS_TYPE_SDK.get(t, str(t)) for t in os_types]
         if registration_types:
-            params["registration_types"] = [_REG_STATE_SDK.get(t, str(t)) for t in registration_types]
+            params["registration_types"] = [
+                _REG_STATE_SDK.get(t, str(t)) for t in registration_types
+            ]
         result, resp, err = self._sdk.zcc.devices.download_devices(
             query_params=params, filename=filename
         )
@@ -288,7 +410,9 @@ class ZCCClient:
         if os_types:
             params["os_types"] = [_OS_TYPE_SDK.get(t, str(t)) for t in os_types]
         if registration_types:
-            params["registration_types"] = [_REG_STATE_SDK.get(t, str(t)) for t in registration_types]
+            params["registration_types"] = [
+                _REG_STATE_SDK.get(t, str(t)) for t in registration_types
+            ]
         result, resp, err = self._sdk.zcc.devices.download_service_status(
             query_params=params, filename=filename
         )
@@ -348,8 +472,7 @@ class ZCCClient:
     # ------------------------------------------------------------------
 
     def list_trusted_networks(self) -> List[Dict]:
-        result, resp, err = self._sdk.zcc.trusted_networks.list_by_company()
-        return _to_dicts(_unwrap(result, resp, err))
+        return self._sdk_list(self._sdk.zcc.trusted_networks.list_by_company)
 
     # Trusted Networks (write)
 
@@ -371,8 +494,7 @@ class ZCCClient:
     # ------------------------------------------------------------------
 
     def list_forwarding_profiles(self) -> List[Dict]:
-        result, resp, err = self._sdk.zcc.forwarding_profile.list_by_company()
-        return _to_dicts(_unwrap(result, resp, err))
+        return self._sdk_list(self._sdk.zcc.forwarding_profile.list_by_company)
 
     # Forwarding Profiles (write)
 
@@ -393,17 +515,35 @@ class ZCCClient:
         # userType is mandatory (1=ZIA, 2=ZPA, 3=ZID, 4=ZDX); fetch all types and deduplicate
         seen: set = set()
         merged: List[Dict] = []
+        errors: List[str] = []
+        refusals: List[Exception] = []
+        succeeded = 0
         for user_type in (1, 2, 3, 4):
-            result, resp, err = self._sdk.zcc.admin_user.list_admin_users(
-                query_params={"userType": user_type}
-            )
-            if err:
+            try:
+                items = self._sdk_list(
+                    self._sdk.zcc.admin_user.list_admin_users, {"userType": user_type}
+                )
+                succeeded += 1
+            except PartialFetchError as exc:
+                items = exc.records
+                errors.append(f"userType {user_type}: {exc}")
+            except Exception as exc:
+                if _is_refusal(exc):
+                    refusals.append(exc)
+                else:
+                    errors.append(f"userType {user_type}: {exc}")
                 continue
-            for item in _to_dicts(_unwrap(result, resp, err)):
+            for item in items:
                 uid = item.get("id") or item.get("userId") or str(item)
                 if uid not in seen:
                     seen.add(uid)
                     merged.append(item)
+        if errors:
+            if not merged and not succeeded:
+                raise RuntimeError("; ".join(errors))
+            raise PartialFetchError(merged, "; ".join(errors))
+        if refusals and not succeeded:
+            raise refusals[0]
         return merged
 
     # ------------------------------------------------------------------
@@ -427,8 +567,11 @@ class ZCCClient:
     # ------------------------------------------------------------------
 
     def list_web_app_services(self) -> List[Dict]:
-        result, resp, err = self._sdk.zcc.web_app_service.list_by_company()
-        return _to_dicts(_unwrap(result, resp, err))
+        records = self._sdk_list(self._sdk.zcc.web_app_service.list_by_company)
+        if records:
+            raw = self._direct_list("webAppService/listByCompany")
+            self._add_raw_fields(records, raw, "id", ("zappDataBlob", "zappDataBlobV6"))
+        return records
 
     # ------------------------------------------------------------------
     # Web Policies (App Profiles)
@@ -438,37 +581,44 @@ class ZCCClient:
         # Use the direct HTTP endpoint so that onNetPolicy (the embedded forwarding
         # profile object) is preserved in raw_config. The SDK's request_format()
         # strips onNetPolicy, making forwarding-profile lookup impossible.
-        # Query only desktop OS types — iOS/Android use MDM-managed policies, not
-        # ZCC Agent routing profiles, and those endpoints hang on unsupported tenants.
-        _DESKTOP_TYPES = {3: "windows", 4: "macos", 5: "linux"}
-        seen_ids: set = set()
-        all_policies: List[Dict] = []
-        for dt_int, dt_str in _DESKTOP_TYPES.items():
+        seen: set = set()
+        policies: List[Dict] = []
+        errors: List[Exception] = []
+        messages: List[str] = []
+        for dt_int, dt_str in _OS_TYPE_SDK.items():
             try:
-                data = self._direct_get(
-                    "web/policy/listByCompany", params={"deviceType": dt_int}
-                )
-            except Exception:
+                items = self._direct_list("web/policy/listByCompany", params={"deviceType": dt_int})
+            except PartialFetchError as exc:
+                items = exc.records
+                errors.append(exc)
+                messages.append(f"{dt_str}: {exc}")
+            except Exception as exc:
+                errors.append(exc)
+                messages.append(f"{dt_str}: {exc}")
                 continue
-            items = data if isinstance(data, list) else data.get("list", [])
-            for item in (items or []):
+            for item in items:
                 if not isinstance(item, dict):
                     continue
-                pid = item.get("id")
-                if pid is None or pid in seen_ids:
+                key = _identity(item, dt_str)
+                if key is None or key in seen:
                     continue
-                seen_ids.add(pid)
-                item["device_type"] = dt_str  # injected so the DB record is self-describing
-                all_policies.append(item)
-        return all_policies
+                seen.add(key)
+                # Injected so the DB record is self-describing.
+                item["device_type"] = dt_str
+                item["zcc_key"] = key
+                policies.append(item)
+        if errors:
+            if not policies and len(errors) == len(_OS_TYPE_SDK):
+                raise errors[0]
+            raise PartialFetchError(policies, "; ".join(messages))
+        return policies
 
     # ------------------------------------------------------------------
     # Fail Open Policy
     # ------------------------------------------------------------------
 
     def list_fail_open_policies(self) -> List[Dict]:
-        result, resp, err = self._sdk.zcc.fail_open_policy.list_by_company()
-        return _to_dicts(_unwrap(result, resp, err))
+        return self._sdk_list(self._sdk.zcc.fail_open_policy.list_by_company)
 
     # Fail Open Policy (write)
 
@@ -483,7 +633,8 @@ class ZCCClient:
     def get_web_privacy(self) -> Dict:
         result = self._sdk.zcc.web_privacy.get_web_privacy()
         if result is None:
-            return {}
+            # The SDK returns None for any failure, so this is not "no settings".
+            raise RuntimeError("web privacy could not be read")
         return _to_dict(result)
 
     def get_web_privacy_singleton(self) -> List[Dict]:
@@ -524,8 +675,12 @@ class ZCCClient:
     # Application Profiles
 
     def list_application_profiles(self) -> List[Dict]:
-        data = self._direct_get("application-profiles")
-        return data if isinstance(data, list) else (data.get("list", []) if isinstance(data, dict) else [])
+        records = self._direct_list("application-profiles", "policies")
+        for item in records:
+            key = _identity(item, item.get("deviceType"))
+            if key is not None:
+                item["zcc_key"] = key
+        return records
 
     def update_application_profile(self, profile_id: str, **kwargs) -> Dict:
         return self._direct_patch(f"application-profiles/{profile_id}", json=kwargs)
@@ -556,32 +711,38 @@ class ZCCClient:
     # ------------------------------------------------------------------
 
     def list_company_info(self) -> List[Dict]:
-        result, resp, err = self._sdk.zcc.company.get_company_info()
-        return _to_dicts(_unwrap(result, resp, err))
+        # Raw, because the SDK model loses the fields; there is no "id".
+        info = self._direct_get("getCompanyInfo")
+        if not info:
+            return []
+        info = dict(info)
+        info["id"] = str(info.get("orgId") or "1")
+        info["name"] = info.get("businessName") or ""
+        return [info]
 
     # ------------------------------------------------------------------
     # Admin Roles
     # ------------------------------------------------------------------
 
     def list_admin_roles(self) -> List[Dict]:
-        result, resp, err = self._sdk.zcc.admin_user.list_admin_roles()
-        return _to_dicts(_unwrap(result, resp, err))
+        records = self._sdk_list(self._sdk.zcc.admin_user.list_admin_roles)
+        if records:
+            raw = self._direct_list("getAdminRoles")
+            self._add_raw_fields(records, raw, "id", ("locationBased", "zccTheme"))
+        return records
 
     # ------------------------------------------------------------------
     # IP-based bypass apps (predefined + custom) and process-based apps
     # ------------------------------------------------------------------
 
     def list_ip_apps_predefined(self) -> List[Dict]:
-        data = self._direct_get("predefined-ip-based-apps")
-        return data if isinstance(data, list) else (data.get("list", []) if isinstance(data, dict) else [])
+        return self._direct_list("predefined-ip-based-apps", "appServiceContracts")
 
     def list_ip_apps_custom(self) -> List[Dict]:
-        data = self._direct_get("custom-ip-based-apps")
-        return data if isinstance(data, list) else (data.get("list", []) if isinstance(data, dict) else [])
+        return self._direct_list("custom-ip-based-apps", "customAppContracts")
 
     def list_process_apps(self) -> List[Dict]:
-        data = self._direct_get("process-based-apps")
-        return data if isinstance(data, list) else (data.get("list", []) if isinstance(data, dict) else [])
+        return self._direct_list("process-based-apps", "appIdentities")
 
     def edit_web_policy(self, **kwargs) -> Dict:
         result, resp, err = self._sdk.zcc.web_policy.web_policy_edit(**kwargs)
@@ -597,4 +758,3 @@ class ZCCClient:
         _, _, err = self._sdk.zcc.web_policy.delete_web_policy(policy_id)
         if err:
             raise Exception(str(err))
-

@@ -1,4 +1,4 @@
-import { useState, useEffect, ReactNode, Fragment } from "react";
+import React, { useState, useEffect, ReactNode, Fragment } from "react";
 import { formatDateTime, formatDate } from "../utils/time";
 import { Link, useParams, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -8,6 +8,20 @@ import {
   importZIA,
   importZPA,
   importZCC,
+  simulateTraffic,
+  simulateTrafficAll,
+  SimulationResultAll,
+  fetchSimApplications,
+  fetchSimCloudApps,
+  fetchSimZccProfiles,
+  fetchSimAppServiceGroups,
+  fetchSimUsers,
+  fetchSimDepartments,
+  fetchSimGroups,
+  fetchSimLocations,
+  type SimulationResult,
+  type PolicyCheck,
+  clearZCCDisabledResources,
   previewApplySnapshot,
   applySnapshot,
   Tenant,
@@ -125,6 +139,11 @@ import {
   listScimAttributes,
   listScimGroups,
   listSegmentGroups,
+  downloadSegmentCsvTemplate,
+  fetchSegmentCsvFields,
+  previewSegmentCsv,
+  bulkCreateSegments,
+  SegmentBulkResult,
   ZpaCertificate,
   ZpaApplication,
   ZpaPraPortal,
@@ -148,6 +167,11 @@ import {
   listAdminRoles,
   listFailOpenPolicies,
   getWebPrivacy,
+  listAdminUsers as listZccAdminUsers,
+  getCompanyInfo,
+  getDeviceCleanup,
+  getZpaEntitlements,
+  getZdxEntitlements,
   listIpAppsPredefined,
   listIpAppsCustom,
   listProcessApps,
@@ -170,18 +194,14 @@ import {
   ZccWebPrivacy,
   ZccIpApp,
   ZccProcessApp,
+  ZccRecord,
   TrafficProfile,
   TunnelMode,
   ZccSnapshot,
   ZccDiffEntry,
   ZccRestoreResponse,
 } from "../api/zcc";
-import {
-  searchDevices as searchZdxDevices,
-  lookupUsers as lookupZdxUsers,
-  ZdxDevice,
-  ZdxUser,
-} from "../api/zdx";
+import ZdxTab from "../components/zdx/ZdxTab";
 import {
   listUsers as listZidUsers,
   listGroups as listZidGroups,
@@ -198,6 +218,7 @@ import { cancelJob, fetchActiveImportJob } from "../api/jobs";
 import LoadingSpinner from "../components/LoadingSpinner";
 import ErrorMessage from "../components/ErrorMessage";
 import Accordion from "../components/Accordion";
+import ImportedAccordions, { IMPORTED_FAMILIES, IMPORTED_ZPA_FAMILIES } from "../components/ImportedResources";
 import CopyButton from "../components/CopyButton";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { useActiveTenant } from "../context/ActiveTenantContext";
@@ -3671,6 +3692,8 @@ function ApplicationsSection({ tenantName, isOpen }: { tenantName: string; isOpe
   const qc = useQueryClient();
   const [filter, setFilter] = useState("");
   const [pendingToggleId, setPendingToggleId] = useState<string | null>(null);
+  const [bulkFile, setBulkFile] = useState<File | null>(null);
+  const [templateErr, setTemplateErr] = useState<string | null>(null);
 
   const { data, isLoading, error } = useQuery({
     queryKey: ["zpa-applications", tenantName],
@@ -3697,13 +3720,41 @@ function ApplicationsSection({ tenantName, isOpen }: { tenantName: string; isOpe
 
   return (
     <div className="space-y-3">
-      <input
-        type="text"
-        placeholder="Filter by name..."
-        value={filter}
-        onChange={(e) => setFilter(e.target.value)}
-        className="w-full border border-gray-300 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-zs-500"
-      />
+      <div className="flex items-center gap-2">
+        <input
+          type="text"
+          placeholder="Filter by name..."
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          className="flex-1 border border-gray-300 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-zs-500"
+        />
+        <button
+          onClick={() => {
+            setTemplateErr(null);
+            downloadSegmentCsvTemplate(tenantName).catch((e: Error) => setTemplateErr(e.message));
+          }}
+          className="px-3 py-1.5 text-xs rounded-md border border-gray-300 text-gray-700 hover:bg-gray-50 whitespace-nowrap"
+        >
+          Download CSV Template
+        </button>
+        <label className="px-3 py-1.5 text-xs rounded-md bg-zs-500 hover:bg-zs-600 text-white cursor-pointer whitespace-nowrap">
+          Bulk Create from CSV
+          <input
+            type="file"
+            accept=".csv,text/csv"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) setBulkFile(f);
+              e.target.value = "";
+            }}
+          />
+        </label>
+      </div>
+      {templateErr && <ErrorMessage message={templateErr} />}
+      {bulkFile && (
+        <BulkSegmentModal tenantName={tenantName} file={bulkFile} onClose={() => setBulkFile(null)} />
+      )}
       <div className="overflow-x-auto">
         <table className="min-w-full divide-y divide-gray-200 text-sm">
           <thead className="bg-gray-50">
@@ -3728,6 +3779,279 @@ function ApplicationsSection({ tenantName, isOpen }: { tenantName: string; isOpe
             )}
           </tbody>
         </table>
+      </div>
+    </div>
+  );
+}
+
+function BulkSegmentModal({
+  tenantName,
+  file,
+  onClose,
+}: {
+  tenantName: string;
+  file: File;
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const [createMissing, setCreateMissing] = useState(false);
+  const [showFields, setShowFields] = useState(false);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const [mutErr, setMutErr] = useState<string | null>(null);
+
+  const preview = useQuery({
+    queryKey: ["zpa-segment-csv-preview", tenantName, file.name, file.size, file.lastModified],
+    queryFn: () => previewSegmentCsv(tenantName, file),
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+  });
+
+  const fields = useQuery({
+    queryKey: ["zpa-segment-csv-fields", tenantName],
+    queryFn: () => fetchSegmentCsvFields(tenantName),
+    enabled: showFields,
+    staleTime: Infinity,
+  });
+
+  const createMut = useMutation({
+    mutationFn: () => bulkCreateSegments(tenantName, file, createMissing),
+    onSuccess: (d) => { setJobId(d.job_id); setMutErr(null); },
+    onError: (e: Error) => setMutErr(e.message),
+  });
+
+  const { latestEvent, jobStatus, result, streamError } = useJobStream<SegmentBulkResult>(jobId);
+  const running = createMut.isPending || jobStatus === "running";
+  const done = jobStatus === "done" && !!result;
+
+  useEffect(() => {
+    if (jobStatus === "done" || jobStatus === "error") {
+      qc.invalidateQueries({ queryKey: ["zpa-applications", tenantName] });
+      qc.invalidateQueries({ queryKey: ["zpa-segment-groups", tenantName] });
+    }
+  }, [jobStatus, qc, tenantName]);
+
+  const p = preview.data;
+  const missingCount = p ? p.missing.segment_group.length + p.missing.server_group.length : 0;
+  const willCreate = p ? (createMissing ? p.rows.length : p.ready) : 0;
+  const err =
+    mutErr ??
+    streamError ??
+    (preview.error instanceof Error ? preview.error.message : null);
+
+  return (
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+      <div className="bg-white rounded-xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col">
+        <div className="px-5 py-4 border-b border-gray-200 flex items-center justify-between">
+          <div>
+            <h3 className="text-base font-semibold text-gray-900">Bulk Create Application Segments</h3>
+            <p className="text-xs text-gray-500 mt-0.5">{file.name}</p>
+          </div>
+          <button
+            onClick={onClose}
+            disabled={running}
+            className="text-gray-400 hover:text-gray-600 disabled:opacity-40 text-xl leading-none"
+            aria-label="Close"
+          >
+            ×
+          </button>
+        </div>
+
+        <div className="px-5 py-4 overflow-y-auto space-y-4 text-sm">
+          {err && <ErrorMessage message={err} />}
+          {preview.isLoading && <LoadingSpinner />}
+
+          {p && !jobId && (
+            <>
+              <div className="flex flex-wrap gap-4 text-xs text-gray-600">
+                <span><span className="font-semibold text-gray-900">{p.rows.length}</span> valid rows</span>
+                <span><span className="font-semibold text-green-700">{p.ready}</span> ready</span>
+                <span><span className="font-semibold text-amber-700">{p.rows.length - p.ready}</span> missing dependencies</span>
+                {p.invalid.length > 0 && (
+                  <span><span className="font-semibold text-red-700">{p.invalid.length}</span> invalid (skipped)</span>
+                )}
+              </div>
+
+              {p.invalid.length > 0 && (
+                <div className="rounded-md border border-red-200 bg-red-50 p-3">
+                  <p className="text-xs font-medium text-red-800 mb-1">Rows that could not be parsed</p>
+                  <ul className="text-xs text-red-700 list-disc pl-4 space-y-0.5">
+                    {p.invalid.map((e, i) => <li key={i}>{e}</li>)}
+                  </ul>
+                </div>
+              )}
+
+              {missingCount > 0 && (
+                <div className="rounded-md border border-amber-200 bg-amber-50 p-3 space-y-2">
+                  <p className="text-xs font-medium text-amber-800">Groups not found in the local DB</p>
+                  {p.missing.segment_group.length > 0 && (
+                    <p className="text-xs text-amber-800">
+                      Segment groups: {p.missing.segment_group.join(", ")}
+                    </p>
+                  )}
+                  {p.missing.server_group.length > 0 && (
+                    <p className="text-xs text-amber-800">
+                      Server groups: {p.missing.server_group.join(", ")}
+                    </p>
+                  )}
+                  <label className="flex items-center gap-2 text-xs text-amber-900">
+                    <input
+                      type="checkbox"
+                      checked={createMissing}
+                      onChange={(e) => setCreateMissing(e.target.checked)}
+                    />
+                    Create missing groups first
+                  </label>
+                  {createMissing && p.missing.server_group.length > 0 && (
+                    <p className="text-xs text-amber-700">
+                      New server groups are created with no connector groups. Assign connector groups
+                      in the ZPA portal before the segments will carry traffic.
+                    </p>
+                  )}
+                  {!createMissing && (
+                    <p className="text-xs text-amber-700">
+                      Rows with missing groups will be skipped. If the groups exist in ZPA, run an import first.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <div className="overflow-x-auto border border-gray-200 rounded-md">
+                <table className="min-w-full divide-y divide-gray-200 text-xs">
+                  <thead className="bg-gray-50">
+                    <tr>
+                      {["Name", "Domains", "Segment Group", "Server Groups", "TCP", "UDP", "Status"].map((h) => (
+                        <th key={h} className="px-2 py-1.5 text-left font-medium text-gray-500 uppercase">{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100 bg-white">
+                    {p.rows.map((r, i) => (
+                      <tr key={i}>
+                        <td className="px-2 py-1.5 font-medium text-gray-900">{r.name}</td>
+                        <td className="px-2 py-1.5 text-gray-600 max-w-[14rem] truncate" title={r.domain_names}>{r.domain_names}</td>
+                        <td className="px-2 py-1.5 text-gray-600">{r.segment_group}</td>
+                        <td className="px-2 py-1.5 text-gray-600">{r.server_groups}</td>
+                        <td className="px-2 py-1.5 text-gray-600">{r.tcp_ports || "—"}</td>
+                        <td className="px-2 py-1.5 text-gray-600">{r.udp_ports || "—"}</td>
+                        <td className="px-2 py-1.5">
+                          {r.status === "READY" ? (
+                            <span className="text-green-700">Ready</span>
+                          ) : (
+                            <span className="text-amber-700" title={r.issues.join("\n")}>Missing group</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                    {p.rows.length === 0 && (
+                      <tr><td colSpan={7} className="px-2 py-3 text-center text-gray-400">No valid rows</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <div>
+                <button
+                  onClick={() => setShowFields((v) => !v)}
+                  className="text-xs text-zs-600 hover:underline"
+                >
+                  {showFields ? "Hide" : "Show"} CSV field reference
+                </button>
+                {showFields && fields.data && (
+                  <table className="mt-2 min-w-full divide-y divide-gray-200 text-xs border border-gray-200 rounded-md">
+                    <thead className="bg-gray-50">
+                      <tr>
+                        {["Field", "Required", "Default", "Format"].map((h) => (
+                          <th key={h} className="px-2 py-1.5 text-left font-medium text-gray-500 uppercase">{h}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {fields.data.map((f) => (
+                        <tr key={f.field}>
+                          <td className="px-2 py-1 font-mono text-gray-900">{f.field}</td>
+                          <td className="px-2 py-1 text-gray-600">{f.required}</td>
+                          <td className="px-2 py-1 text-gray-600">{f.default}</td>
+                          <td className="px-2 py-1 text-gray-600">{f.format}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </>
+          )}
+
+          {jobId && !done && (
+            <ImportProgressBar active={running} message={describeProgress(latestEvent, "Starting…")} />
+          )}
+
+          {done && result && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap gap-4 text-xs text-gray-600">
+                <span><span className="font-semibold text-green-700">{result.created}</span> created</span>
+                <span><span className="font-semibold text-red-700">{result.failed}</span> failed</span>
+                <span><span className="font-semibold text-gray-900">{result.skipped}</span> skipped</span>
+              </div>
+              {result.sync_error && (
+                <p className="text-xs text-amber-700">
+                  Segments were created in ZPA, but the local sync did not finish ({result.sync_error}).
+                  Run a ZPA import to refresh the list.
+                </p>
+              )}
+              {(result.groups.created.length > 0 || result.groups.failed.length > 0) && (
+                <div className="text-xs text-gray-700 space-y-0.5">
+                  {result.groups.created.length > 0 && <p>Groups created: {result.groups.created.join(", ")}</p>}
+                  {result.groups.failed.length > 0 && (
+                    <p className="text-red-700">Groups failed: {result.groups.failed.join(", ")}</p>
+                  )}
+                  {result.groups.warnings.map((w, i) => <p key={i} className="text-amber-700">{w}</p>)}
+                </div>
+              )}
+              {result.rows.some((r) => r.status !== "CREATED") && (
+                <div className="rounded-md border border-gray-200">
+                  <table className="min-w-full divide-y divide-gray-200 text-xs">
+                    <thead className="bg-gray-50">
+                      <tr>
+                        <th className="px-2 py-1.5 text-left font-medium text-gray-500 uppercase">Name</th>
+                        <th className="px-2 py-1.5 text-left font-medium text-gray-500 uppercase">Status</th>
+                        <th className="px-2 py-1.5 text-left font-medium text-gray-500 uppercase">Detail</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {result.rows.filter((r) => r.status !== "CREATED").map((r, i) => (
+                        <tr key={i}>
+                          <td className="px-2 py-1 text-gray-900">{r.name}</td>
+                          <td className={`px-2 py-1 ${r.status === "FAILED" ? "text-red-700" : "text-gray-600"}`}>{r.status}</td>
+                          <td className="px-2 py-1 text-gray-600">{r.error || "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="px-5 py-3 border-t border-gray-200 flex justify-end gap-2">
+          <button
+            onClick={onClose}
+            disabled={running}
+            className="px-3 py-1.5 text-xs rounded-md border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-40"
+          >
+            {done || jobStatus === "error" ? "Close" : "Cancel"}
+          </button>
+          {!jobId && (
+            <button
+              onClick={() => createMut.mutate()}
+              disabled={!p || willCreate === 0 || running}
+              className="px-3 py-1.5 text-xs rounded-md bg-zs-500 hover:bg-zs-600 text-white disabled:opacity-40"
+            >
+              {running ? "Starting…" : `Create ${willCreate} segment${willCreate === 1 ? "" : "s"}`}
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -4811,149 +5135,6 @@ function IdentitySection({ tenantName, isOpen }: { tenantName: string; isOpen: b
   );
 }
 
-// ── ZDX sections ──────────────────────────────────────────────────────────────
-
-function ZdxDeviceSearchSection({ tenantName, isOpen }: { tenantName: string; isOpen: boolean }) {
-  const [query, setQuery] = useState("");
-  const [hours, setHours] = useState(2);
-  const [submitted, setSubmitted] = useState(false);
-
-  const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ["zdx-devices", tenantName, query, hours],
-    queryFn: () => searchZdxDevices(tenantName, query || undefined, hours),
-    enabled: isOpen && submitted,
-  });
-
-  function handleSearch(e: React.FormEvent) {
-    e.preventDefault();
-    setSubmitted(true);
-    refetch();
-  }
-
-  if (!isOpen) return null;
-
-  return (
-    <div className="space-y-4">
-      <form onSubmit={handleSearch} className="flex items-end gap-3 flex-wrap">
-        <div>
-          <label className="block text-xs font-medium text-gray-600 mb-1">Search query</label>
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Device name or user..."
-            className="border border-gray-300 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-zs-500"
-          />
-        </div>
-        <div>
-          <label className="block text-xs font-medium text-gray-600 mb-1">Time range (hours)</label>
-          <select
-            value={hours}
-            onChange={(e) => setHours(Number(e.target.value))}
-            className="border border-gray-300 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-zs-500"
-          >
-            {[1, 2, 6, 12, 24, 48].map((h) => (
-              <option key={h} value={h}>{h}h</option>
-            ))}
-          </select>
-        </div>
-        <button
-          type="submit"
-          className="px-3 py-1.5 text-xs rounded-md bg-zs-500 hover:bg-zs-600 text-white"
-        >
-          Search
-        </button>
-      </form>
-      {isLoading && <LoadingSpinner />}
-      {error && <ErrorMessage message={error instanceof Error ? error.message : "Search failed"} />}
-      {data && (
-        <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-gray-200 text-sm">
-            <thead className="bg-gray-50">
-              <tr>
-                <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">ID</th>
-                <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Name</th>
-                <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">User</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100 bg-white">
-              {data.map((d: ZdxDevice, i: number) => (
-                <tr key={d.id ?? i}>
-                  <td className="px-3 py-2 font-mono text-xs text-gray-500">{d.id ?? "-"}</td>
-                  <td className="px-3 py-2 text-gray-900">{d.name ?? "-"}</td>
-                  <td className="px-3 py-2 text-gray-600">{d.user ?? "-"}</td>
-                </tr>
-              ))}
-              {data.length === 0 && (
-                <tr><td colSpan={3} className="px-3 py-4 text-center text-gray-400">No results</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function ZdxUserLookupSection({ tenantName, isOpen }: { tenantName: string; isOpen: boolean }) {
-  const [query, setQuery] = useState("");
-  const [submitted, setSubmitted] = useState(false);
-
-  const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ["zdx-users", tenantName, query],
-    queryFn: () => lookupZdxUsers(tenantName, query || undefined),
-    enabled: isOpen && submitted,
-  });
-
-  function handleSearch(e: React.FormEvent) {
-    e.preventDefault();
-    setSubmitted(true);
-    refetch();
-  }
-
-  if (!isOpen) return null;
-
-  return (
-    <div className="space-y-4">
-      <form onSubmit={handleSearch} className="flex items-end gap-3">
-        <div className="flex-1">
-          <label className="block text-xs font-medium text-gray-600 mb-1">Search users</label>
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Username or email..."
-            className="w-full border border-gray-300 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-zs-500"
-          />
-        </div>
-        <button
-          type="submit"
-          className="px-3 py-1.5 text-xs rounded-md bg-zs-500 hover:bg-zs-600 text-white"
-        >
-          Search
-        </button>
-      </form>
-      {isLoading && <LoadingSpinner />}
-      {error && <ErrorMessage message={error instanceof Error ? error.message : "Lookup failed"} />}
-      {data && (
-        <ul className="divide-y divide-gray-100 border border-gray-200 rounded-md">
-          {data.map((u: ZdxUser, i: number) => (
-            <li key={u.id ?? i} className="px-3 py-2 text-sm">
-              <span className="font-medium text-gray-900">{u.name ?? u.email ?? u.id ?? "Unknown"}</span>
-              {u.email && u.name && (
-                <span className="ml-2 text-gray-500 font-mono text-xs">{u.email}</span>
-              )}
-            </li>
-          ))}
-          {data.length === 0 && (
-            <li className="px-3 py-4 text-center text-gray-400 text-sm">No results</li>
-          )}
-        </ul>
-      )}
-    </div>
-  );
-}
-
 // ── ZCC sections ──────────────────────────────────────────────────────────────
 
 const OS_TYPE_LABELS: Record<number, string> = {
@@ -5257,6 +5438,76 @@ function ZccReadOnlySection<T extends { id?: string; name?: string }>({
           {data.length === 0 && (
             <tr><td colSpan={2} className="px-3 py-4 text-center text-gray-400">{emptyMessage}</td></tr>
           )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+const zccCell = (v: unknown): ReactNode => {
+  if (v === null || v === undefined || v === "") return <span className="text-gray-400">-</span>;
+  if (typeof v === "object") {
+    return <pre className="font-mono text-xs whitespace-pre-wrap break-all">{JSON.stringify(v, null, 2)}</pre>;
+  }
+  return String(v);
+};
+
+// One row per object, with the full imported record on demand.
+function ZccRecordListSection({ queryKey, queryFn, isOpen, emptyMessage, nameKeys }: {
+  queryKey: unknown[];
+  queryFn: () => Promise<ZccRecord[]>;
+  isOpen: boolean;
+  emptyMessage: string;
+  nameKeys: string[];
+}) {
+  const { data, isLoading, error } = useQuery({ queryKey, queryFn, enabled: isOpen });
+  if (isLoading) return <LoadingSpinner />;
+  if (error) return <ErrorMessage message={error instanceof Error ? error.message : "Failed to load"} />;
+  if (!data) return null;
+  if (data.length === 0) return <p className="text-sm text-gray-400 px-3 py-4">{emptyMessage}</p>;
+  return (
+    <div className="divide-y divide-gray-100 bg-white text-sm">
+      {data.map((item, i) => (
+        <details key={String(item.zcc_key ?? item.id ?? i)} className="px-3 py-2">
+          <summary className="cursor-pointer text-gray-900">
+            {String(nameKeys.map((k) => item[k]).find(Boolean) ?? item.id ?? "-")}
+            {!!item.deviceType && <span className="text-gray-400 text-xs"> ({String(item.deviceType)})</span>}
+          </summary>
+          <div className="mt-2">{zccCell(item)}</div>
+        </details>
+      ))}
+    </div>
+  );
+}
+
+// Setting/value table for the single-object resources.
+function ZccSettingsSection({ queryKey, queryFn, isOpen, emptyMessage }: {
+  queryKey: unknown[];
+  queryFn: () => Promise<ZccRecord>;
+  isOpen: boolean;
+  emptyMessage: string;
+}) {
+  const { data, isLoading, error } = useQuery({ queryKey, queryFn, enabled: isOpen });
+  if (isLoading) return <LoadingSpinner />;
+  if (error) return <ErrorMessage message={error instanceof Error ? error.message : "Failed to load"} />;
+  const rows = Object.entries(data ?? {}).filter(([k]) => k !== "id" && k !== "name");
+  if (rows.length === 0) return <p className="text-sm text-gray-400 px-3 py-4">{emptyMessage}</p>;
+  return (
+    <div className="overflow-x-auto">
+      <table className="min-w-full divide-y divide-gray-200 text-sm">
+        <thead className="bg-gray-50">
+          <tr>
+            <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Setting</th>
+            <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Value</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-gray-100 bg-white">
+          {rows.map(([k, v]) => (
+            <tr key={k}>
+              <td className="px-3 py-2 text-gray-600 font-medium align-top">{k}</td>
+              <td className="px-3 py-2 text-gray-900">{zccCell(v)}</td>
+            </tr>
+          ))}
         </tbody>
       </table>
     </div>
@@ -5667,6 +5918,8 @@ function ImportProductModal({
     }
   }, [active.data, jobId]);
 
+  const [resetMsg, setResetMsg] = useState<string | null>(null);
+
   const mut = useMutation({
     mutationFn: () =>
       product === "ZIA" ? importZIA(tenant.id) :
@@ -5679,6 +5932,16 @@ function ImportProductModal({
     onError: (e: Error) => setMutErr(e.message),
   });
 
+  const resetMut = useMutation({
+    mutationFn: () => clearZCCDisabledResources(tenant.id),
+    onSuccess: (data) => setResetMsg(
+      data.cleared.length > 0
+        ? `Cleared: ${data.cleared.join(", ")}. Run import to retry.`
+        : "No disabled resources to clear."
+    ),
+    onError: (e: Error) => setMutErr(e.message),
+  });
+
   const { latestByPhase, jobStatus, result, streamError } = useJobStream<ImportResult>(jobId);
   const importProgress = latestByPhase["import"];
   const checking = jobId === null && active.isLoading;
@@ -5686,8 +5949,11 @@ function ImportProductModal({
   const isDone = jobStatus === "done";
 
   useEffect(() => {
-    if (isDone) qc.invalidateQueries({ queryKey: ["tenant", tenant.id] });
-  }, [isDone, qc, tenant.id]);
+    if (!isDone) return;
+    qc.invalidateQueries({ queryKey: ["tenant", tenant.id] });
+    qc.invalidateQueries({ queryKey: ["zia-imported", tenant.name] });
+    qc.invalidateQueries({ queryKey: ["zpa-imported", tenant.name] });
+  }, [isDone, qc, tenant.id, tenant.name]);
 
   const err = mutErr ?? streamError;
 
@@ -5740,6 +6006,7 @@ function ImportProductModal({
             </div>
           )}
           {err && <p className="text-xs text-red-600">{err}</p>}
+          {resetMsg && <p className="text-xs text-blue-700 bg-blue-50 px-3 py-2 rounded">{resetMsg}</p>}
           {isDone && result && (
             <div className={`p-3 rounded-md text-sm ${result.status === "SUCCESS" || result.status === "PARTIAL" ? "bg-green-50 text-green-800" : "bg-red-50 text-red-800"}`}>
               <p className="font-medium">{result.status}</p>
@@ -5747,19 +6014,31 @@ function ImportProductModal({
               {result.error_message && <p className="text-xs mt-1">{result.error_message}</p>}
             </div>
           )}
-          <div className="flex justify-end gap-2">
-            {!isDone && (
+          <div className="flex justify-between gap-2">
+            {product === "ZCC" && !isDone && !isRunning && !checking && (
               <button
-                onClick={() => mut.mutate()}
-                disabled={isRunning || checking}
-                className="px-4 py-2 text-sm rounded-md bg-zs-500 hover:bg-zs-600 text-white disabled:opacity-60"
+                onClick={() => { setResetMsg(null); resetMut.mutate(); }}
+                disabled={resetMut.isPending}
+                title="Clear any resource types that were auto-disabled after a previous API error, so they will be retried on the next import"
+                className="px-3 py-2 text-xs rounded-md border border-gray-300 hover:bg-gray-50 text-gray-600 disabled:opacity-60"
               >
-                {checking ? "Checking…" : isRunning ? "Importing…" : `Import ${product}`}
+                {resetMut.isPending ? "Clearing…" : "Reset N/A Resources"}
               </button>
             )}
-            <button onClick={onClose} className="px-4 py-2 text-sm rounded-md border border-gray-300 hover:bg-gray-50">
-              {isDone ? "Done" : "Cancel"}
-            </button>
+            <div className="flex gap-2 ml-auto">
+              {!isDone && (
+                <button
+                  onClick={() => mut.mutate()}
+                  disabled={isRunning || checking}
+                  className="px-4 py-2 text-sm rounded-md bg-zs-500 hover:bg-zs-600 text-white disabled:opacity-60"
+                >
+                  {checking ? "Checking…" : isRunning ? "Importing…" : `Import ${product}`}
+                </button>
+              )}
+              <button onClick={onClose} className="px-4 py-2 text-sm rounded-md border border-gray-300 hover:bg-gray-50">
+                {isDone ? "Done" : "Cancel"}
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -6218,7 +6497,638 @@ function SectionGroup({
 
 // ── Tab panels ────────────────────────────────────────────────────────────────
 
-type TabId = "zia" | "zpa" | "zdx" | "zcc" | "zid";
+type TabId = "zia" | "zpa" | "zdx" | "zcc" | "zid" | "sim";
+
+// ── Traffic Simulator tab ─────────────────────────────────────────────────────
+
+const PROTOCOLS = ["HTTPS", "HTTP", "TCP", "UDP", "DNS", "FTP", "SMTP", "SSH"];
+
+function SimulatorFlowDiagram({ result, results, networkCtx, setNetworkCtx, profileName }: {
+  result: SimulationResult | null;
+  results: SimulationResultAll | null;
+  networkCtx: "on" | "vpn" | "off";
+  setNetworkCtx: (v: "on" | "vpn" | "off") => void;
+  profileName: string | null;
+}) {
+  const verdict = result?.verdict ?? null;
+  const localActive = verdict === "ZCC_BYPASS" || verdict === "ZCC_INACTIVE";
+  const zpaActive   = verdict === "ZPA";
+  const ziaActive   = !!verdict && verdict.startsWith("ZIA_");
+  const ziaBlocked  = !!verdict && verdict.includes("BLOCK");
+  const zccInactive = verdict === "ZCC_INACTIVE";
+  const zccOn       = !!result && !zccInactive;
+
+  // Colour of the winning end-to-end path.
+  const pathColor = !verdict ? "#9ca3af"
+    : localActive ? "#f97316"
+    : zpaActive ? "#4f46e5"
+    : ziaBlocked ? "#ef4444" : "#22c55e";
+  const pathMk = !verdict ? "url(#sfd-gray)"
+    : localActive ? "url(#sfd-ora)"
+    : zpaActive ? "url(#sfd-ind)"
+    : ziaBlocked ? "url(#sfd-red)" : "url(#sfd-grn)";
+
+  const CTX = { on: "#7c3aed", vpn: "#4f46e5", off: "#0d9488" } as const;
+  const CTX_MK = { on: "url(#sfd-vio)", vpn: "url(#sfd-ind)", off: "url(#sfd-teal)" } as const;
+  const ctxColor = CTX[networkCtx];
+
+  const ctxY = networkCtx === "on" ? 50 : networkCtx === "vpn" ? 108 : 166;
+  const destY = localActive ? 166 : zpaActive ? 108 : ziaActive ? 50 : null;
+  const pacBypass = !!result?.zcc_bypass?.reason && /\bPAC\b/i.test(result.zcc_bypass.reason);
+
+  // Short per-context outcome label for the network-context node subtitles.
+  function shortVerdict(v?: string): { txt: string; color: string } {
+    switch (v) {
+      case "ZCC_BYPASS":   return { txt: "→ Direct (bypass)",   color: "#c2410c" };
+      case "ZCC_INACTIVE": return { txt: "→ Direct (inactive)", color: "#6b7280" };
+      case "ZPA":          return { txt: "→ ZPA private app",   color: "#4338ca" };
+      case "ZIA_ALLOW":    return { txt: "→ ZIA allow",         color: "#15803d" };
+      case "ZIA_BLOCK_FIREWALL":
+      case "ZIA_BLOCK_DNS":
+      case "ZIA_BLOCK_URL":
+      case "ZIA_BLOCK_CLOUDAPP": return { txt: "→ ZIA block", color: "#b91c1c" };
+      default: return { txt: "", color: "#9ca3af" };
+    }
+  }
+
+  // Destination-node subtitles derived from the winning verdict.
+  const ziaSub = !ziaActive ? "Internet gateway"
+    : ziaBlocked
+      ? ((verdict === "ZIA_BLOCK_FIREWALL" ? result!.zia_firewall.rule_name
+          : verdict === "ZIA_BLOCK_DNS" ? result!.zia_dns.rule_name
+          : verdict === "ZIA_BLOCK_URL" ? result!.zia_url.rule_name
+          : result!.zia_cloud_app.rule_name) || "Blocked by ZIA")
+      : "Allowed through ZIA to internet";
+  const zpaSub = zpaActive ? (result!.zpa.rule_name || "App segment matched") : "ZPA-enrolled private access";
+  const localSub = localActive
+    ? (zccInactive ? "ZCC inactive on this network — direct" : (result!.zcc_bypass.rule_name || "Direct — tunnel bypass"))
+    : "PAC DIRECT / tunnel bypass";
+
+  const ctxNodes = [
+    { id: "on"  as const, y: 27, cy: 50,  fill: "#faf5ff", stroke: "#7c3aed", title: "On Trusted Network"  },
+    { id: "vpn" as const, y: 85, cy: 108, fill: "#eef2ff", stroke: "#4f46e5", title: "VPN Trusted Network" },
+    { id: "off" as const, y: 143, cy: 166, fill: "#f0fdfa", stroke: "#0d9488", title: "Off Trusted Network" },
+  ];
+
+  return (
+    <div className="rounded-xl border border-gray-200 bg-gradient-to-br from-gray-50 to-white overflow-hidden select-none">
+      <svg viewBox="0 0 908 225" xmlns="http://www.w3.org/2000/svg" className="w-full" style={{ display: "block" }}>
+        <defs>
+          <marker id="sfd-gray" markerWidth="7" markerHeight="6" refX="6" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3z" fill="#d1d5db"/></marker>
+          <marker id="sfd-ora"  markerWidth="7" markerHeight="6" refX="6" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3z" fill="#f97316"/></marker>
+          <marker id="sfd-ind"  markerWidth="7" markerHeight="6" refX="6" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3z" fill="#4f46e5"/></marker>
+          <marker id="sfd-grn"  markerWidth="7" markerHeight="6" refX="6" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3z" fill="#22c55e"/></marker>
+          <marker id="sfd-red"  markerWidth="7" markerHeight="6" refX="6" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3z" fill="#ef4444"/></marker>
+          <marker id="sfd-vio"  markerWidth="7" markerHeight="6" refX="6" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3z" fill="#7c3aed"/></marker>
+          <marker id="sfd-teal" markerWidth="7" markerHeight="6" refX="6" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3z" fill="#0d9488"/></marker>
+          <filter id="sfd-shadow"><feDropShadow dx="0" dy="1" stdDeviation="2" floodOpacity="0.08"/></filter>
+        </defs>
+
+        {/* ── Left edges: Device → ZCC → junction → selected context ── */}
+        <line x1="108" y1="108" x2="186" y2="108" stroke={pathColor} strokeWidth="2" markerEnd={result ? pathMk : "url(#sfd-gray)"}/>
+        <line x1="336" y1="108" x2="358" y2="108" stroke={result ? pathColor : "#d1d5db"} strokeWidth="2"/>
+        <line x1="358" y1="50"  x2="358" y2="166" stroke="#e5e7eb" strokeWidth="2"/>
+        {ctxY !== 108 && (
+          <line x1="358" y1="108" x2="358" y2={ctxY} stroke={ctxColor} strokeWidth="2"/>
+        )}
+        <line x1="358" y1={ctxY} x2="385" y2={ctxY} stroke={ctxColor} strokeWidth="1.5" markerEnd={CTX_MK[networkCtx]}/>
+
+        {/* ── Right fork: gray structure + coloured winning path ── */}
+        <line x1="596" y1="50" x2="596" y2="166" stroke="#e5e7eb" strokeWidth="2"/>
+        {[50, 108, 166].map(y => (
+          <line key={y} x1="596" y1={y} x2="644" y2={y} stroke="#e5e7eb" strokeWidth="1.5" markerEnd="url(#sfd-gray)"/>
+        ))}
+        {destY !== null && (
+          <>
+            <line x1="566" y1={ctxY} x2="596" y2={ctxY} stroke={pathColor} strokeWidth="2"/>
+            {ctxY !== destY && <line x1="596" y1={ctxY} x2="596" y2={destY} stroke={pathColor} strokeWidth="2"/>}
+            <line x1="596" y1={destY} x2="644" y2={destY} stroke={pathColor} strokeWidth="2" markerEnd={pathMk}/>
+          </>
+        )}
+
+        {/* ── Node: Device ── */}
+        <g filter="url(#sfd-shadow)">
+          <rect x="8" y="86" width="100" height="44" rx="8" fill="white" stroke="#e5e7eb" strokeWidth="1.5"/>
+        </g>
+        <rect x="16" y="95" width="18" height="12" rx="1.5" fill="none" stroke="#9ca3af" strokeWidth="1.3"/>
+        <line x1="13" y1="107" x2="37" y2="107" stroke="#9ca3af" strokeWidth="1.3"/>
+        <text x="40" y="102" fontSize="11" fontWeight="600" fill="#374151">Device</text>
+        <text x="40" y="115" fontSize="9" fill="#9ca3af">Endpoint</text>
+
+        {/* ── Node: ZCC ── */}
+        <g filter="url(#sfd-shadow)">
+          <rect x="186" y="76" width="150" height="64" rx="8" fill="white" stroke="#93c5fd" strokeWidth="1.5"/>
+        </g>
+        <path d="M197 105 L197 92 L207 89 L217 92 L217 105 C217 111 207 114 207 114 C207 114 197 111 197 105Z"
+          fill="none" stroke="#3b82f6" strokeWidth="1.4"/>
+        <text x="224" y="96" fontSize="11" fontWeight="600" fill="#1d4ed8">ZCC</text>
+        <circle cx="326" cy="84" r="5" fill={!result ? "#d1d5db" : zccOn ? "#22c55e" : "#d1d5db"}/>
+        <text x="224" y="110" fontSize="8" fill="#9ca3af">{profileName || "All profiles"}</text>
+
+        {/* ── 3 Network Context Nodes (translate +80) ── */}
+        <g transform="translate(80, 0)">
+          {ctxNodes.map(nc => {
+            const sel = networkCtx === nc.id;
+            const sv = results ? shortVerdict(results[nc.id]?.verdict) : { txt: "", color: "#9ca3af" };
+            return (
+              <g key={nc.id}>
+                <g filter="url(#sfd-shadow)" className="cursor-pointer" onClick={() => setNetworkCtx(nc.id)}>
+                  <rect x="314" y={nc.y} width="172" height="46" rx="7"
+                    fill={sel ? nc.fill : "white"} stroke={sel ? nc.stroke : "#e5e7eb"} strokeWidth={sel ? 2 : 1.5}/>
+                </g>
+                <text x="330" y={nc.cy - 4} fontSize="10" fontWeight="600"
+                  fill={sel ? nc.stroke : "#374151"} className="pointer-events-none">{nc.title}</text>
+                <text x="330" y={nc.cy + 10} fontSize="8"
+                  fill={sel ? sv.color : "#9ca3af"} className="pointer-events-none">{sv.txt || "Not evaluated"}</text>
+              </g>
+            );
+          })}
+        </g>
+
+        {/* ── Destination nodes (translate +126) ── */}
+        <g transform="translate(126, 0)">
+          {/* ZIA Cloud */}
+          <g filter="url(#sfd-shadow)">
+            <rect x="524" y="26" width="240" height="48" rx="8"
+              fill={ziaActive ? (ziaBlocked ? "#fef2f2" : "#f0fdf4") : "white"}
+              stroke={ziaActive ? (ziaBlocked ? "#ef4444" : "#22c55e") : "#e5e7eb"}
+              strokeWidth={ziaActive ? 2 : 1.5}/>
+          </g>
+          <path d="M533 56 C530 56 529 53 531 50 C529 48 530 45 534 44 C534 40 539 37 544 39 C545 36 551 35 554 38 C559 36 564 40 562 45 C565 45 567 48 565 51 C566 54 564 57 561 57Z"
+            fill="none" stroke={ziaActive ? (ziaBlocked ? "#ef4444" : "#22c55e") : "#9ca3af"} strokeWidth="1.2" className="pointer-events-none"/>
+          <text x="571" y="42" fontSize="10" fontWeight="600" fill={ziaActive ? (ziaBlocked ? "#991b1b" : "#15803d") : "#6b7280"} className="pointer-events-none">ZIA Cloud</text>
+          <text x="571" y="57" fontSize="8.5" fill={ziaActive ? (ziaBlocked ? "#b91c1c" : "#166534") : "#9ca3af"} className="pointer-events-none">{ziaSub}</text>
+          {ziaActive && (
+            <>
+              <rect x="716" y="28" width="44" height="16" rx="4"
+                fill={ziaBlocked ? "#fee2e2" : "#dcfce7"} stroke={ziaBlocked ? "#ef4444" : "#22c55e"} strokeWidth="0.8"/>
+              <text x="738" y="39" fontSize="8" fontWeight="700" textAnchor="middle"
+                fill={ziaBlocked ? "#991b1b" : "#15803d"} className="pointer-events-none">{ziaBlocked ? "BLOCK" : "ALLOW"}</text>
+            </>
+          )}
+
+          {/* ZPA Private Apps */}
+          <g filter="url(#sfd-shadow)">
+            <rect x="524" y="84" width="240" height="48" rx="8"
+              fill={zpaActive ? "#eef2ff" : "white"}
+              stroke={zpaActive ? "#4f46e5" : "#e5e7eb"} strokeWidth={zpaActive ? 2 : 1.5}/>
+          </g>
+          <rect x="533" y="100" width="14" height="11" rx="2" fill="none" stroke={zpaActive ? "#4f46e5" : "#9ca3af"} strokeWidth="1.3"/>
+          <path d="M536 100 A4 4 0 0 1 544 100" fill="none" stroke={zpaActive ? "#4f46e5" : "#9ca3af"} strokeWidth="1.3"/>
+          <circle cx="540" cy="106" r="1.5" fill={zpaActive ? "#4f46e5" : "#9ca3af"}/>
+          <text x="554" y="102" fontSize="10" fontWeight="600" fill={zpaActive ? "#3730a3" : "#6b7280"} className="pointer-events-none">ZPA Private Apps</text>
+          <text x="554" y="117" fontSize="8.5" fill={zpaActive ? "#4338ca" : "#9ca3af"} className="pointer-events-none">{zpaSub}</text>
+          <rect x="726" y="86" width="34" height="15" rx="4" fill={zpaActive ? "#eef2ff" : "#f9fafb"} stroke={zpaActive ? "#a5b4fc" : "#e5e7eb"} strokeWidth="0.8"/>
+          <text x="743" y="96" fontSize="7.5" textAnchor="middle" fill={zpaActive ? "#4f46e5" : "#d1d5db"} className="pointer-events-none">{zpaActive ? "active" : "off"}</text>
+
+          {/* Local / Direct */}
+          <g filter="url(#sfd-shadow)">
+            <rect x="524" y="142" width="240" height="48" rx="8"
+              fill={localActive ? "#fff7ed" : "white"}
+              stroke={localActive ? "#f97316" : "#e5e7eb"} strokeWidth={localActive ? 2 : 1.5}/>
+          </g>
+          <circle cx="538" cy="166" r="9" fill="none" stroke={localActive ? "#f97316" : "#9ca3af"} strokeWidth="1.3" className="pointer-events-none"/>
+          <ellipse cx="538" cy="166" rx="4.5" ry="9" fill="none" stroke={localActive ? "#f97316" : "#9ca3af"} strokeWidth="1" className="pointer-events-none"/>
+          <line x1="529" y1="166" x2="547" y2="166" stroke={localActive ? "#f97316" : "#9ca3af"} strokeWidth="1" className="pointer-events-none"/>
+          <text x="555" y="161" fontSize="10" fontWeight="600" fill={localActive ? "#c2410c" : "#6b7280"} className="pointer-events-none">Local / Direct</text>
+          <text x="555" y="175" fontSize="8" fill={localActive ? "#c2410c" : "#9ca3af"} className="pointer-events-none">{localSub}</text>
+          {localActive && pacBypass && (
+            <>
+              <rect x="730" y="144" width="30" height="16" rx="4" fill="#fef3c7" stroke="#fbbf24" strokeWidth="1"/>
+              <text x="745" y="155" fontSize="8" fontWeight="600" fill="#92400e" textAnchor="middle" className="pointer-events-none">PAC</text>
+            </>
+          )}
+        </g>
+
+        {/* ── Legend ── */}
+        <circle cx="10" cy="217" r="4" fill={zccOn ? "#22c55e" : "#d1d5db"}/>
+        <text x="18" y="221" fontSize="8.5" fill="#9ca3af">{zccInactive ? "ZCC inactive" : "Active"}</text>
+        <line x1="80" y1="217" x2="94" y2="217" stroke="#22c55e" strokeWidth="2"/>
+        <text x="98" y="221" fontSize="8.5" fill="#9ca3af">ZIA tunnel</text>
+        <line x1="164" y1="217" x2="178" y2="217" stroke="#f97316" strokeWidth="2"/>
+        <text x="182" y="221" fontSize="8.5" fill="#9ca3af">PAC DIRECT</text>
+        <line x1="250" y1="217" x2="264" y2="217" stroke="#4f46e5" strokeWidth="2"/>
+        <text x="268" y="221" fontSize="8.5" fill="#9ca3af">ZPA</text>
+      </svg>
+    </div>
+  );
+}
+
+const VERDICT_STYLES: Record<string, { bg: string; text: string; label: string }> = {
+  ZCC_BYPASS:         { bg: "bg-orange-50", text: "text-orange-800", label: "ZCC Bypass" },
+  ZCC_INACTIVE:       { bg: "bg-gray-50",  text: "text-gray-700",  label: "ZCC Inactive — Direct" },
+  ZPA:                { bg: "bg-blue-50",  text: "text-blue-800",  label: "ZPA" },
+  ZIA_ALLOW:          { bg: "bg-green-50", text: "text-green-800", label: "ZIA Allow" },
+  ZIA_BLOCK_FIREWALL:  { bg: "bg-red-50",   text: "text-red-800",   label: "ZIA Block" },
+  ZIA_BLOCK_CLOUDAPP:  { bg: "bg-red-50",   text: "text-red-800",   label: "ZIA Block" },
+  ZIA_BLOCK_DNS:       { bg: "bg-red-50",   text: "text-red-800",   label: "ZIA Block" },
+  ZIA_BLOCK_URL:       { bg: "bg-red-50",   text: "text-red-800",   label: "ZIA Block" },
+  INTERNET:           { bg: "bg-gray-50",  text: "text-gray-700",  label: "Internet" },
+};
+
+function PolicyCheckCard({ check, open, onToggle }: { check: PolicyCheck; open: boolean; onToggle: () => void }) {
+  const isBlock = !!check.action && ["BLOCK", "BLOCK_DROP", "BLOCK_ICMP", "BLOCK_RESET", "BLOCK_BYPASS"].includes(check.action.toUpperCase());
+  const actionColor = isBlock
+    ? "text-red-700 bg-red-50"
+    : check.action === "ALLOW" || check.action === "DECRYPT"
+    ? "text-green-700 bg-green-50"
+    : "text-gray-700 bg-gray-100";
+  const summary = check.rule_name || (check.matched ? check.category : null) || "";
+
+  return (
+    <div className={`rounded-lg border ${check.matched ? "border-gray-300 bg-white" : "border-gray-200 bg-gray-50"}`}>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className="w-full flex items-center gap-3 px-4 py-3 text-left"
+      >
+        <svg className={`h-3.5 w-3.5 shrink-0 text-gray-400 transition-transform ${open ? "rotate-90" : ""}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+        </svg>
+        <span className="text-sm font-medium text-gray-800 w-44 shrink-0">{check.engine}</span>
+        <span className="flex-1 min-w-0 text-xs text-gray-500 truncate" title={summary}>{summary}</span>
+        {check.caveats.length > 0 && (
+          <span className="text-xs text-amber-700 bg-amber-50 px-2 py-0.5 rounded shrink-0" title="Has caveats">
+            ⚠ {check.caveats.length}
+          </span>
+        )}
+        {check.matched ? (
+          <>
+            {check.action && (
+              <span className={`text-xs font-semibold px-2 py-0.5 rounded shrink-0 ${actionColor}`}>{check.action}</span>
+            )}
+            <span className="text-xs bg-gray-200 text-gray-700 px-2 py-0.5 rounded shrink-0">Matched</span>
+          </>
+        ) : (
+          <span className="text-xs bg-gray-100 text-gray-500 px-2 py-0.5 rounded shrink-0">No match</span>
+        )}
+      </button>
+      {open && (
+        <div className="px-4 pb-4 pl-11 space-y-2 border-t border-gray-100 pt-3">
+          <p className="text-xs text-gray-600">{check.reason}</p>
+          {check.rule_name && (
+            <p className="text-xs text-gray-500">Rule: <span className="font-medium text-gray-700">{check.rule_name}</span></p>
+          )}
+          {check.category && (
+            <p className="text-xs text-gray-500">Category: <span className="font-medium text-gray-700">{check.category}</span></p>
+          )}
+          {check.caveats.length > 0 && (
+            <div className="space-y-1">
+              {check.caveats.map((c, i) => (
+                <p key={i} className="text-xs text-amber-700 bg-amber-50 px-2 py-1 rounded">⚠ {c}</p>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SimulatorTab({ tenant }: { tenant: Tenant }) {
+  const [dest, setDest] = useState("");
+  const [port, setPort] = useState("443");
+  const [protocol, setProtocol] = useState("HTTPS");
+  const [nwApp, setNwApp] = useState("");
+  const [appSvcGroup, setAppSvcGroup] = useState("");
+  const [cloudApp, setCloudApp] = useState("");
+  const [zccOs, setZccOs] = useState("windows");
+  const [zccProfilePick, setZccProfile] = useState("");
+  const [srcIp, setSrcIp] = useState("");
+  const [userName, setUserName] = useState("");
+  const [deptName, setDeptName] = useState("");
+  const [groupName, setGroupName] = useState("");
+  const [locationName, setLocationName] = useState<string>("Road Warrior");
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [networkCtx, setNetworkCtx] = useState<"on" | "vpn" | "off">("off");
+  const [results, setResults] = useState<SimulationResultAll | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const result = results ? results[networkCtx] : null;
+
+  const { data: appOptions = [] } = useQuery({ queryKey: ["sim-applications", tenant.id], queryFn: () => fetchSimApplications(tenant.id) });
+  const { data: appSvcGroupOptions = [] } = useQuery({ queryKey: ["sim-app-service-groups", tenant.id], queryFn: () => fetchSimAppServiceGroups(tenant.id) });
+  const { data: cloudAppOptions = [] } = useQuery({ queryKey: ["sim-cloud-apps", tenant.id], queryFn: () => fetchSimCloudApps(tenant.id) });
+  const { data: zccProfileOptions = [] } = useQuery({ queryKey: ["sim-zcc-profiles", tenant.id, zccOs], queryFn: () => fetchSimZccProfiles(tenant.id, zccOs) });
+  // Profiles are per-OS; fall back to Default (or the first one) when the pick isn't offered for this OS.
+  const zccProfile = zccProfileOptions.includes(zccProfilePick)
+    ? zccProfilePick
+    : (zccProfileOptions.includes("Default") ? "Default" : zccProfileOptions[0] ?? "");
+  const { data: userOptions = [] } = useQuery({ queryKey: ["sim-users", tenant.id], queryFn: () => fetchSimUsers(tenant.id) });
+  const { data: deptOptions = [] } = useQuery({ queryKey: ["sim-depts", tenant.id], queryFn: () => fetchSimDepartments(tenant.id) });
+  const { data: groupOptions = [] } = useQuery({ queryKey: ["sim-groups", tenant.id], queryFn: () => fetchSimGroups(tenant.id) });
+  const { data: locationOptions = [] } = useQuery({ queryKey: ["sim-locations", tenant.id], queryFn: () => fetchSimLocations(tenant.id) });
+
+  const mut = useMutation({
+    mutationFn: () => simulateTrafficAll(tenant.id, {
+      destination: dest.trim(), port: parseInt(port) || 443, protocol,
+      nwApplication: nwApp.trim() || undefined,
+      appServiceGroup: appSvcGroup.trim() || undefined,
+      cloudApp: cloudApp.trim() || undefined,
+      zccProfile: zccProfile || undefined,
+      zccOs,
+      srcIp: srcIp.trim() || undefined,
+      userName: userName.trim() || undefined,
+      deptName: deptName.trim() || undefined,
+      groupName: groupName.trim() || undefined,
+      locationName: locationName.trim() || undefined,
+    }),
+    onSuccess: (data) => { setResults(data); setErr(null); },
+    onError: (e: Error) => setErr(e.message),
+  });
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!dest.trim()) return;
+    setResults(null);
+    mut.mutate();
+  }
+
+  // Auto-set port when protocol changes
+  function handleProtocol(p: string) {
+    setProtocol(p);
+    const defaults: Record<string, string> = { HTTPS: "443", HTTP: "80", DNS: "53", FTP: "21", SMTP: "25", SSH: "22" };
+    if (defaults[p]) setPort(defaults[p]);
+  }
+
+  const verdictStyle = result ? (VERDICT_STYLES[result.verdict] ?? VERDICT_STYLES.INTERNET) : null;
+
+  // Evaluation list: ZCC/ZPA first, then ZIA engines in enforcement order.
+  const [openChecks, setOpenChecks] = useState<Set<string>>(new Set());
+  function toggleCheck(engine: string) {
+    setOpenChecks(prev => {
+      const next = new Set(prev);
+      if (next.has(engine)) next.delete(engine); else next.add(engine);
+      return next;
+    });
+  }
+  const ziaSkipped = !!result && ["ZPA", "ZCC_BYPASS", "ZCC_INACTIVE"].includes(result.verdict);
+  const checkList: PolicyCheck[] = !result ? [] : [
+    ...(result.verdict !== "ZCC_INACTIVE" ? [result.zcc_bypass, result.zpa] : []),
+    ...(ziaSkipped ? [] : [result.zia_dns, result.zia_firewall, result.zia_ssl, result.zia_cloud_app, result.zia_exceptions, result.zia_url]),
+  ];
+  const skipNote = !result || !ziaSkipped ? null
+    : result.verdict === "ZCC_INACTIVE"
+      ? "ZCC client inactive on this network — traffic goes direct, ZPA and ZIA not evaluated"
+      : `ZIA policies not evaluated — traffic routed via ${result.verdict === "ZPA" ? "ZPA" : "ZCC Bypass"} before reaching ZIA`;
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <h2 className="text-base font-semibold text-gray-900">Policy &amp; Traffic Path Simulator</h2>
+        <p className="mt-1 text-sm text-gray-500">
+          Evaluate how a connection would be handled against ZPA application segments and ZIA firewall,
+          DNS, and URL filtering policies — based on your last imported data.
+        </p>
+      </div>
+
+      {/* ── Inputs: full-width bar ── */}
+      <form onSubmit={handleSubmit} className="bg-white border border-gray-200 rounded-xl p-5 space-y-4">
+        <div className="grid grid-cols-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)_auto] gap-3 items-end">
+          <div className="col-span-2 lg:col-span-1">
+            <label className="block text-xs font-medium text-gray-700 mb-1">Destination</label>
+            <input
+              type="text"
+              value={dest}
+              onChange={e => setDest(e.target.value)}
+              placeholder="8.8.8.8 or example.com"
+              className="w-full text-sm px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-zs-500"
+              required
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-700 mb-1">Protocol</label>
+            <select
+              value={protocol}
+              onChange={e => handleProtocol(e.target.value)}
+              className="w-full text-sm px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-zs-500"
+            >
+              {PROTOCOLS.map(p => <option key={p} value={p}>{p}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-700 mb-1">Port</label>
+            <input
+              type="number"
+              min={1}
+              max={65535}
+              value={port}
+              onChange={e => setPort(e.target.value)}
+              className="w-full text-sm px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-zs-500"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-700 mb-1">OS</label>
+            <select value={zccOs} onChange={e => { setZccOs(e.target.value); setZccProfile(""); }}
+              className="w-full text-sm px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-zs-500 bg-white">
+              {[["windows", "Windows"], ["macos", "Mac"], ["linux", "Linux"], ["android", "Android"], ["ios", "iOS"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-700 mb-1">ZCC App Profile</label>
+            <select value={zccProfile} onChange={e => setZccProfile(e.target.value)}
+              className="w-full text-sm px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-zs-500 bg-white">
+              {zccProfileOptions.map(p => <option key={p} value={p}>{p}</option>)}
+            </select>
+          </div>
+          <button
+            type="submit"
+            disabled={mut.isPending || !dest.trim()}
+            className="col-span-2 lg:col-span-1 px-5 py-2 text-sm rounded-md bg-zs-500 hover:bg-zs-600 text-white disabled:opacity-60"
+          >
+            {mut.isPending ? "Simulating…" : "Simulate"}
+          </button>
+        </div>
+        {/* Advanced Options toggle */}
+        <div>
+          <button
+            type="button"
+            onClick={() => setShowAdvanced(v => !v)}
+            className="text-xs text-zs-600 hover:text-zs-700 font-medium flex items-center gap-1"
+          >
+            <svg className={`h-3 w-3 transition-transform ${showAdvanced ? "rotate-90" : ""}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+            </svg>
+            Advanced Options
+          </button>
+        </div>
+
+        {showAdvanced && (
+          <div className="space-y-3 pt-1 border-t border-gray-100">
+            {/* Row 1: app-layer */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">Network Application</label>
+                {(() => {
+                  const popular = ["QUIC","HTTP","HTTP2","FTP","SFTP","SSH","DNS","SMTP","SMTPS","POP3","POP3S","IMAP","IMAPS","RDP","VNC","TELNET","LDAP","LDAPS","NTP","SNMP","SMB","MSSQL","MYSQL","ORACLE_DB","POSTGRESQL","KERBEROS","RADIUS","ZSCALER_PROXY_TRAFFIC"];
+                  const extra = appOptions.filter(a => !popular.includes(a));
+                  return (
+                    <select value={nwApp} onChange={e => setNwApp(e.target.value)}
+                      className="w-full text-sm px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-zs-500 bg-white">
+                      <option value="">(none)</option>
+                      <optgroup label="Common">
+                        {popular.map(a => <option key={a} value={a}>{a}</option>)}
+                      </optgroup>
+                      {extra.length > 0 && (
+                        <optgroup label="In Your Rules">
+                          {extra.map(a => <option key={a} value={a}>{a}</option>)}
+                        </optgroup>
+                      )}
+                    </select>
+                  );
+                })()}
+                <p className="mt-0.5 text-xs text-gray-400">Matches nw_applications rules (e.g. BLOCK_QUIC)</p>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">App Service Group</label>
+                {(() => {
+                  const popular = ["OFFICE365","GSUITE","ZOOM","WEBEX","SLACK","TEAMS","DROPBOX","BOX","SALESFORCE","SERVICENOW","WORKDAY","OKTA","GITHUB","JIRA","CONFLUENCE","SHAREPOINT","ONEDRIVE","AZURE","AWS","GCP","ZSCALER","UCAAS","CCAAS"];
+                  const extra = appSvcGroupOptions.filter(g => !popular.includes(g));
+                  return (
+                    <select value={appSvcGroup} onChange={e => setAppSvcGroup(e.target.value)}
+                      className="w-full text-sm px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-zs-500 bg-white">
+                      <option value="">(none)</option>
+                      <optgroup label="Common">
+                        {popular.map(g => <option key={g} value={g}>{g}</option>)}
+                      </optgroup>
+                      {extra.length > 0 && (
+                        <optgroup label="In Your Rules">
+                          {extra.map(g => <option key={g} value={g}>{g}</option>)}
+                        </optgroup>
+                      )}
+                    </select>
+                  );
+                })()}
+                <p className="mt-0.5 text-xs text-gray-400">Matches app_service_groups rules (e.g. Office365, UCaaS)</p>
+              </div>
+            </div>
+            {/* Row 1b: cloud app */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">Cloud Application</label>
+                {(() => {
+                  const popular = ["MSTEAM","SHAREPOINTONLINE","OTHER_OFFICE365","YAMMER","SWAY_ENTERPRISE","DYNAMICS","DELVE","POWERBI","MSPLANNER","GOOGLEDRIVE","GMAIL","GDOCS","GSHEETS","GSLIDES","DROPBOX","BOX","SLACK","ZOOM","WEBEX","SALESFORCE","SERVICENOW","WORKDAY","GITHUB","JIRA","CONFLUENCE","OKTA","AWS","AZURE","GCP"];
+                  const extra = cloudAppOptions.filter(a => !popular.includes(a));
+                  return (
+                    <select value={cloudApp} onChange={e => setCloudApp(e.target.value)}
+                      className="w-full text-sm px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-zs-500 bg-white">
+                      <option value="">(none)</option>
+                      <optgroup label="Common">
+                        {popular.map(a => <option key={a} value={a}>{a}</option>)}
+                      </optgroup>
+                      {extra.length > 0 && (
+                        <optgroup label="In Your Rules">
+                          {extra.map(a => <option key={a} value={a}>{a}</option>)}
+                        </optgroup>
+                      )}
+                    </select>
+                  );
+                })()}
+                <p className="mt-0.5 text-xs text-gray-400">Evaluates Cloud App Control and SSL inspection rules</p>
+              </div>
+            </div>
+            {/* Row 2: source */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">Source IP</label>
+                <input type="text" value={srcIp} onChange={e => setSrcIp(e.target.value)}
+                  placeholder="e.g. 10.0.0.5"
+                  className="w-full text-sm px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-zs-500" />
+                <p className="mt-0.5 text-xs text-gray-400">Evaluates src_ip_groups constraints</p>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">Location</label>
+                <select value={locationName} onChange={e => setLocationName(e.target.value)}
+                  className="w-full text-sm px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-zs-500 bg-white">
+                  <option value="Road Warrior">Road Warrior</option>
+                  {locationOptions.filter(l => l !== "ORG_DEFAULT").map(l => <option key={l} value={l}>{l}</option>)}
+                </select>
+                <p className="mt-0.5 text-xs text-gray-400">Evaluates location-scoped rules</p>
+              </div>
+            </div>
+            {/* Row 3: identity */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">User</label>
+                <input list="user-options" type="text" value={userName} onChange={e => setUserName(e.target.value)}
+                  placeholder="username or email"
+                  className="w-full text-sm px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-zs-500" />
+                <datalist id="user-options">{userOptions.map(u => <option key={u} value={u} />)}</datalist>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">Department</label>
+                <input list="dept-options" type="text" value={deptName} onChange={e => setDeptName(e.target.value)}
+                  placeholder="department name"
+                  className="w-full text-sm px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-zs-500" />
+                <datalist id="dept-options">{deptOptions.map(d => <option key={d} value={d} />)}</datalist>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">Group</label>
+                <input list="group-options" type="text" value={groupName} onChange={e => setGroupName(e.target.value)}
+                  placeholder="group name"
+                  className="w-full text-sm px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-zs-500" />
+                <datalist id="group-options">{groupOptions.map(g => <option key={g} value={g} />)}</datalist>
+              </div>
+            </div>
+            <p className="text-xs text-gray-400">
+              Identity and location fields narrow scoped rules. If left blank, scoped rules are evaluated permissively (worst-case assumption).
+            </p>
+          </div>
+        )}
+        {err && <p className="text-xs text-red-600">{err}</p>}
+      </form>
+
+      {mut.isPending && (
+        <div className="flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-500">
+          <svg className="h-4 w-4 animate-spin text-zs-500" fill="none" viewBox="0 0 24 24">
+            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
+          </svg>
+          Evaluating policies and looking up live URL categories (a few seconds the first time)…
+        </div>
+      )}
+
+      {/* ── Results: path diagram + verdict (same height), then full-width evaluation list ── */}
+      {result && (
+        <>
+          <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_17rem] gap-4 items-stretch">
+            <div className="min-w-0">
+              <SimulatorFlowDiagram result={result} results={results} networkCtx={networkCtx} setNetworkCtx={setNetworkCtx} profileName={zccProfile || null} />
+            </div>
+            <div className={`rounded-xl border p-5 flex flex-col items-center justify-center text-center gap-3 ${verdictStyle!.bg}`}>
+              <span className={`text-lg font-bold px-4 py-1.5 rounded-full border-2 ${verdictStyle!.text} border-current`}>
+                {verdictStyle!.label}
+              </span>
+              <span className={`text-sm font-medium ${verdictStyle!.text}`}>{result.verdict_label}</span>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Policy Evaluation</p>
+              <div className="flex items-center gap-3 text-xs">
+                <button type="button" onClick={() => setOpenChecks(new Set(checkList.map(c => c.engine)))}
+                  className="text-zs-600 hover:text-zs-700 font-medium">Expand all</button>
+                <button type="button" onClick={() => setOpenChecks(new Set())}
+                  className="text-zs-600 hover:text-zs-700 font-medium">Collapse all</button>
+              </div>
+            </div>
+            {checkList.map(c => (
+              <PolicyCheckCard key={c.engine} check={c} open={openChecks.has(c.engine)} onToggle={() => toggleCheck(c.engine)} />
+            ))}
+            {skipNote && (
+              <div className="rounded-lg border border-gray-100 bg-gray-50 px-3 py-2 text-xs text-gray-400 italic">{skipNote}</div>
+            )}
+            <p className="text-xs text-gray-400">
+              Results are based on your last imported policy snapshot. Predefined URL categories are looked up
+              live from ZIA; user/group scoping and time-based rules are evaluated as described in each result.
+            </p>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
 
 function ZiaTab({ tenant }: { tenant: Tenant }) {
   const [groups, setGroups] = useState<Record<string, boolean>>({ activation: true });
@@ -6264,6 +7174,7 @@ function ZiaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="URL & Cloud App Control Advanced Settings" isOpen={!!open.cloudAppAdvanced} onToggle={() => toggle("cloudAppAdvanced")}>
           <CloudAppAdvancedSettingsSection tenantName={tenant.name} isOpen={!!open.cloudAppAdvanced} />
         </Accordion>
+        <ImportedAccordions tenantName={tenant.name} families={IMPORTED_FAMILIES.webFilter} />
       </SectionGroup>
 
       {/* Traffic Forwarding */}
@@ -6274,6 +7185,7 @@ function ZiaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="PAC Files" isOpen={!!open.pacFiles} onToggle={() => toggle("pacFiles")}>
           <PacFilesSection tenantName={tenant.name} isOpen={!!open.pacFiles} />
         </Accordion>
+        <ImportedAccordions tenantName={tenant.name} families={IMPORTED_FAMILIES.trafficFwd} />
       </SectionGroup>
 
       {/* Network Security */}
@@ -6293,6 +7205,12 @@ function ZiaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="IPS Rules" isOpen={!!open.ipsRules} onToggle={() => toggle("ipsRules")}>
           <FirewallIpsRulesSection tenantName={tenant.name} isOpen={!!open.ipsRules} />
         </Accordion>
+        <ImportedAccordions tenantName={tenant.name} families={IMPORTED_FAMILIES.networkSec} />
+      </SectionGroup>
+
+      {/* Threat Protection */}
+      <SectionGroup title="Threat Protection" isOpen={!!groups.threat} onToggle={() => toggleGroup("threat")}>
+        <ImportedAccordions tenantName={tenant.name} families={IMPORTED_FAMILIES.threat} />
       </SectionGroup>
 
       {/* Identity & Access */}
@@ -6309,10 +7227,11 @@ function ZiaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="Groups" isOpen={!!open.groups} onToggle={() => toggle("groups")}>
           <GroupsSection tenantName={tenant.name} isOpen={!!open.groups} />
         </Accordion>
+        <ImportedAccordions tenantName={tenant.name} families={IMPORTED_FAMILIES.identity} />
       </SectionGroup>
 
       {/* DLP */}
-      <SectionGroup title="DLP" isOpen={!!groups.dlp} onToggle={() => toggleGroup("dlp")}>
+      <SectionGroup title="DLP & CASB" isOpen={!!groups.dlp} onToggle={() => toggleGroup("dlp")}>
         <Accordion title="DLP Engines" isOpen={!!open.dlpEngines} onToggle={() => toggle("dlpEngines")}>
           <DlpEnginesSection tenantName={tenant.name} isOpen={!!open.dlpEngines} />
         </Accordion>
@@ -6322,6 +7241,12 @@ function ZiaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="DLP Web Rules" isOpen={!!open.dlpWebRules} onToggle={() => toggle("dlpWebRules")}>
           <DlpWebRulesSection tenantName={tenant.name} isOpen={!!open.dlpWebRules} />
         </Accordion>
+        <ImportedAccordions tenantName={tenant.name} families={IMPORTED_FAMILIES.dlp} />
+      </SectionGroup>
+
+      {/* Administration */}
+      <SectionGroup title="Administration" isOpen={!!groups.admin} onToggle={() => toggleGroup("admin")}>
+        <ImportedAccordions tenantName={tenant.name} families={IMPORTED_FAMILIES.administration} />
       </SectionGroup>
 
       {/* Config Snapshots */}
@@ -6644,6 +7569,7 @@ function ZpaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="Service Edges" isOpen={!!open.serviceEdges} onToggle={() => toggle("serviceEdges")}>
           <ServiceEdgesSection tenantName={tenant.name} isOpen={!!open.serviceEdges} />
         </Accordion>
+        <ImportedAccordions product="zpa" tenantName={tenant.name} families={IMPORTED_ZPA_FAMILIES.infrastructure} />
       </SectionGroup>
 
       {/* Access Policy */}
@@ -6651,6 +7577,7 @@ function ZpaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="Access Policy Rules" isOpen={!!open.accessPolicyRules} onToggle={() => toggle("accessPolicyRules")}>
           <AccessPolicySection tenantName={tenant.name} isOpen={!!open.accessPolicyRules} />
         </Accordion>
+        <ImportedAccordions product="zpa" tenantName={tenant.name} families={IMPORTED_ZPA_FAMILIES.policy} />
       </SectionGroup>
 
       {/* Applications */}
@@ -6682,6 +7609,7 @@ function ZpaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="User Portals" isOpen={!!open.userPortals} onToggle={() => toggle("userPortals")}>
           <UserPortalsSection tenantName={tenant.name} isOpen={!!open.userPortals} />
         </Accordion>
+        <ImportedAccordions product="zpa" tenantName={tenant.name} families={IMPORTED_ZPA_FAMILIES.userPortals} />
       </SectionGroup>
 
       {/* PRA */}
@@ -6692,37 +7620,23 @@ function ZpaTab({ tenant }: { tenant: Tenant }) {
         <Accordion title="PRA Consoles" isOpen={!!open.praConsoles} onToggle={() => toggle("praConsoles")}>
           <PraConsolesSection tenantName={tenant.name} isOpen={!!open.praConsoles} />
         </Accordion>
+        <ImportedAccordions product="zpa" tenantName={tenant.name} families={IMPORTED_ZPA_FAMILIES.pra} />
+      </SectionGroup>
+
+      {/* AppProtection & Browser Isolation */}
+      <SectionGroup title="AppProtection & Browser Isolation" isOpen={!!groups.security} onToggle={() => toggleGroup("security")}>
+        <ImportedAccordions product="zpa" tenantName={tenant.name} families={IMPORTED_ZPA_FAMILIES.security} />
+      </SectionGroup>
+
+      {/* Administration */}
+      <SectionGroup title="Administration" isOpen={!!groups.admin} onToggle={() => toggleGroup("admin")}>
+        <ImportedAccordions product="zpa" tenantName={tenant.name} families={IMPORTED_ZPA_FAMILIES.administration} />
       </SectionGroup>
 
       {/* Config Snapshots */}
       <SectionGroup title="Config Snapshots" isOpen={!!groups.snapshots} onToggle={() => toggleGroup("snapshots")}>
         <Accordion title="Snapshots" isOpen={!!open.snapshots} onToggle={() => toggle("snapshots")}>
           <ZpaSnapshotsSection tenant={tenant} isOpen={!!open.snapshots} />
-        </Accordion>
-      </SectionGroup>
-    </div>
-  );
-}
-
-function ZdxTab({ tenant }: { tenant: Tenant }) {
-  const [groups, setGroups] = useState<Record<string, boolean>>({});
-  const [open, setOpen] = useState<Record<string, boolean>>({});
-  function toggleGroup(key: string) { setGroups((prev) => ({ ...prev, [key]: !prev[key] })); }
-  function toggle(key: string) { setOpen((prev) => ({ ...prev, [key]: !prev[key] })); }
-
-  return (
-    <div className="space-y-3">
-      {/* Devices */}
-      <SectionGroup title="Devices" isOpen={!!groups.devices} onToggle={() => toggleGroup("devices")}>
-        <Accordion title="Device Search" isOpen={!!open.deviceSearch} onToggle={() => toggle("deviceSearch")}>
-          <ZdxDeviceSearchSection tenantName={tenant.name} isOpen={!!open.deviceSearch} />
-        </Accordion>
-      </SectionGroup>
-
-      {/* Users */}
-      <SectionGroup title="Users" isOpen={!!groups.users} onToggle={() => toggleGroup("users")}>
-        <Accordion title="User Lookup" isOpen={!!open.userLookup} onToggle={() => toggle("userLookup")}>
-          <ZdxUserLookupSection tenantName={tenant.name} isOpen={!!open.userLookup} />
         </Accordion>
       </SectionGroup>
     </div>
@@ -6747,11 +7661,13 @@ function OsBadge({ os }: { os: string }) {
 }
 
 function AppProfileVisualizer({
+  tenantId,
   tenantName,
   policyId,
   policyName,
   onClose,
 }: {
+  tenantId: number;
   tenantName: string;
   policyId: string;
   policyName: string;
@@ -6762,7 +7678,6 @@ function AppProfileVisualizer({
   const [networkContext, setNetworkContext] = useState<"off" | "on" | "vpn">("off");
   const [simDest, setSimDest] = useState("");
   const [simPort, setSimPort] = useState("443");
-  const [simResult, setSimResult] = useState<{ outcome: string; color: string; reasons: { text: string; source: string }[] } | null>(null);
 
   const { data, isLoading, error } = useQuery<TrafficProfile>({
     queryKey: ["traffic-profile", tenantName, policyId],
@@ -6946,109 +7861,34 @@ function AppProfileVisualizer({
         : "No explicit exclusions"
     : "";
 
-  // ── Traffic simulator helpers ──────────────────────────────────────────────
-  const _ipToNum = (ip: string): number => {
-    const p = ip.split(".").map(Number);
-    if (p.length !== 4 || p.some(isNaN)) return -1;
-    return ((p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3]) >>> 0;
-  };
-  const _isValidIP = (s: string) =>
-    /^\d{1,3}(\.\d{1,3}){3}$/.test(s) && s.split(".").every(x => +x <= 255);
-  const _inCIDR = (ip: string, cidr: string): boolean => {
-    const [net, bits] = cidr.split("/");
-    const prefix = parseInt(bits);
-    if (isNaN(prefix)) return false;
-    const ipN = _ipToNum(ip), netN = _ipToNum(net);
-    if (ipN < 0 || netN < 0) return false;
-    const mask = prefix === 0 ? 0 : (~0 << (32 - prefix)) >>> 0;
-    return (ipN & mask) === (netN & mask);
-  };
-  const _isRFC1918 = (ip: string) =>
-    _inCIDR(ip, "10.0.0.0/8") || _inCIDR(ip, "172.16.0.0/12") ||
-    _inCIDR(ip, "192.168.0.0/16") || _inCIDR(ip, "127.0.0.0/8") ||
-    _inCIDR(ip, "169.254.0.0/16") || _inCIDR(ip, "192.88.99.0/24");
-  const _shExp = (host: string, pat: string): boolean => {
-    const re = pat.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
-    return new RegExp(`^${re}$`, "i").test(host);
-  };
-
+  const simMut = useMutation({
+    mutationFn: () => simulateTraffic(tenantId, {
+      destination: simDest.trim(),
+      port: parseInt(simPort) || 443,
+      protocol: parseInt(simPort) === 80 ? "HTTP" : "HTTPS",
+      zccProfile: policyName,
+      networkContext,
+    }),
+  });
+  const resetSim = simMut.reset;
+  useEffect(() => { resetSim(); }, [networkContext, policyName, resetSim]);
   const runSimulator = () => {
-    if (!data || !simDest.trim()) return;
-    const dest = simDest.trim().toLowerCase();
-    const port = parseInt(simPort) || 443;
-    const isIP = _isValidIP(dest);
-    const reasons: { text: string; source: string }[] = [];
-
-    // 1. Port bypass
-    for (const pb of data.portBypasses) {
-      if (pb.port === String(port) || pb.port === "*") {
-        setSimResult({ outcome: "Direct", color: "orange", reasons: [{ text: `Port ${port} matches port bypass rule`, source: "Port Bypass" }] });
-        return;
-      }
-    }
-
-    // 2. Tunnel CIDR exclusion
-    if (isIP) {
-      for (const r of data.tunnelRoutes.filter(r => r.direction === "exclude")) {
-        if (_inCIDR(dest, r.cidr)) {
-          setSimResult({ outcome: "Direct", color: "orange", reasons: [{ text: `${dest} falls within tunnel exclusion ${r.cidr}`, source: "Tunnel Exclusion" }] });
-          return;
-        }
-      }
-    }
-
-    // 3. PAC bypass rules
-    const allPac = [
-      ...pacBypasses.map(b => ({ ...b, src: "Forwarding Profile PAC", url: data.pac.profilePacUrl })),
-      ...pacAppBypasses.map(b => ({ ...b, src: "App Profile PAC", url: data.pac.url })),
-    ];
-    for (const rule of allPac) {
-      const lbl = rule.label;
-      const srcDetail = rule.src;
-      // RFC1918
-      if (lbl.includes("RFC1918") && isIP && _isRFC1918(dest)) {
-        reasons.push({ text: `${dest} is an RFC1918 private IP`, source: srcDetail });
-        setSimResult({ outcome: "Direct", color: "orange", reasons });
-        return;
-      }
-      // isInNet CIDR rule (label starts with x.x.x.x/n)
-      const cidrM = lbl.match(/^(\d[\d.]+\/\d+)/);
-      if (cidrM && isIP && _inCIDR(dest, cidrM[1])) {
-        reasons.push({ text: `${dest} matches isInNet rule ${cidrM[1]}`, source: srcDetail });
-        setSimResult({ outcome: "Direct", color: "orange", reasons });
-        return;
-      }
-      // Plain hostname
-      if (lbl.includes("Plain hostnames") && !isIP && !dest.includes(".")) {
-        reasons.push({ text: `"${dest}" is a plain (unqualified) hostname`, source: srcDetail });
-        setSimResult({ outcome: "Direct", color: "orange", reasons });
-        return;
-      }
-      // shExpMatch domain pattern
-      if (lbl.endsWith("→ DIRECT") && !isIP) {
-        const pat = lbl.replace(/\s*→\s*DIRECT$/, "").trim();
-        if ((pat.includes("*") || pat.includes(".")) && _shExp(dest, pat)) {
-          reasons.push({ text: `"${dest}" matches domain pattern "${pat}"`, source: srcDetail });
-          setSimResult({ outcome: "Direct", color: "orange", reasons });
-          return;
-        }
-      }
-      // Non-HTTP/S
-      if (lbl.includes("Non-HTTP/S") && port !== 80 && port !== 443 && port !== 8080) {
-        reasons.push({ text: `Port ${port} is not HTTP/HTTPS — bypassed by PAC`, source: srcDetail });
-        setSimResult({ outcome: "Direct", color: "orange", reasons });
-        return;
-      }
-    }
-
-    // 4. Default → ZIA
-    const tunnelLabel = detailedMode === "T2.0" ? "Z-Tunnel 2.0 (DTLS)" : detailedMode === "T2.0+LP" ? "Z-Tunnel 2.0 via LP" : data.tunnelMode;
-    setSimResult({
-      outcome: "ZIA",
-      color: "green",
-      reasons: [{ text: `No bypass rules matched — routed to ZIA via ${tunnelLabel}`, source: "Default" }],
-    });
+    if (!simDest.trim() || simMut.isPending) return;
+    simMut.mutate();
   };
+  const simResult = simMut.data;
+  const simBadge = !simResult ? null
+    : simResult.verdict === "ZCC_BYPASS" || simResult.verdict === "ZCC_INACTIVE"
+      ? { label: "Direct", cls: "bg-orange-100 text-orange-800" }
+      : simResult.verdict === "ZPA" ? { label: "ZPA", cls: "bg-blue-100 text-blue-800" }
+      : simResult.verdict === "ZIA_ALLOW" ? { label: "ZIA", cls: "bg-green-100 text-green-800" }
+      : simResult.verdict.startsWith("ZIA_BLOCK") ? { label: "ZIA - Blocked", cls: "bg-red-100 text-red-800" }
+      : { label: "Internet", cls: "bg-gray-100 text-gray-700" };
+  const simSource = simResult && (simResult.verdict === "ZCC_BYPASS" || simResult.verdict === "ZCC_INACTIVE")
+    ? simResult.zcc_bypass.rule_name
+      ? `${simResult.zcc_bypass.engine}: ${simResult.zcc_bypass.rule_name}`
+      : simResult.zcc_bypass.engine
+    : null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
@@ -7461,14 +8301,14 @@ function AppProfileVisualizer({
               <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
                 <div className="flex items-center justify-between mb-2">
                   <p className="text-xs font-medium text-gray-500 uppercase">Traffic Simulator</p>
-                  <p className="text-xs text-gray-400 italic">Results based on parsed PAC rules — complex PAC logic may not be fully represented</p>
+                  <p className="text-xs text-gray-400 italic">Based on last imported data</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <input
                     type="text"
                     placeholder="Destination IP or hostname"
                     value={simDest}
-                    onChange={e => { setSimDest(e.target.value); setSimResult(null); }}
+                    onChange={e => { setSimDest(e.target.value); simMut.reset(); }}
                     onKeyDown={e => e.key === "Enter" && runSimulator()}
                     className="flex-1 min-w-[180px] px-2.5 py-1.5 text-xs rounded border border-gray-300 bg-white focus:outline-none focus:ring-1 focus:ring-blue-400 font-mono"
                   />
@@ -7476,31 +8316,33 @@ function AppProfileVisualizer({
                     type="text"
                     placeholder="Port"
                     value={simPort}
-                    onChange={e => { setSimPort(e.target.value); setSimResult(null); }}
+                    onChange={e => { setSimPort(e.target.value); simMut.reset(); }}
                     onKeyDown={e => e.key === "Enter" && runSimulator()}
                     className="w-20 px-2.5 py-1.5 text-xs rounded border border-gray-300 bg-white focus:outline-none focus:ring-1 focus:ring-blue-400 font-mono"
                   />
                   <button
                     onClick={runSimulator}
-                    className="px-3 py-1.5 text-xs font-medium rounded bg-blue-600 text-white hover:bg-blue-700 transition-colors"
+                    disabled={simMut.isPending}
+                    className="px-3 py-1.5 text-xs font-medium rounded bg-blue-600 text-white hover:bg-blue-700 transition-colors disabled:opacity-50"
                   >
-                    Check
+                    {simMut.isPending ? "Checking..." : "Check"}
                   </button>
                 </div>
-                {simResult && (
-                  <div className="mt-2 flex flex-col gap-1">
-                    {simResult.reasons.map((r, i) => (
-                      <div key={i} className="flex items-center gap-2">
-                        <span className={`shrink-0 px-2 py-0.5 rounded-full text-xs font-semibold ${
-                          simResult.color === "green"
-                            ? "bg-green-100 text-green-800"
-                            : "bg-orange-100 text-orange-800"
-                        }`}>
-                          {simResult.outcome}
-                        </span>
-                        <span className="text-xs text-gray-500 italic shrink-0">{r.source}</span>
-                        <span className="text-xs text-gray-700">{r.text}</span>
-                      </div>
+                {simMut.isError && (
+                  <p className="mt-2 text-xs text-red-600">{simMut.error instanceof Error ? simMut.error.message : "Simulation failed"}</p>
+                )}
+                {simResult && simBadge && (
+                  <div className="mt-2 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={`shrink-0 px-2 py-0.5 rounded-full text-xs font-semibold ${simBadge.cls}`}>{simBadge.label}</span>
+                      {simSource && <span className="text-xs text-gray-500 italic shrink-0">{simSource}</span>}
+                      <span className="text-xs text-gray-700">{simResult.verdict_label}</span>
+                    </div>
+                    {[
+                      ...simResult.zcc_bypass.caveats,
+                      ...(simResult.verdict.startsWith("ZIA") ? simResult.zia_url.caveats.slice(0, 1) : []),
+                    ].map((c, i) => (
+                      <p key={i} className="text-xs text-gray-400">{c}</p>
                     ))}
                   </div>
                 )}
@@ -7888,9 +8730,11 @@ function AppProfileVisualizer({
 // ── App Profiles section with traffic profile button ──────────────────────────
 
 function AppProfilesSection({
+  tenantId,
   tenantName,
   isOpen,
 }: {
+  tenantId: number;
   tenantName: string;
   isOpen: boolean;
 }) {
@@ -7922,7 +8766,7 @@ function AppProfilesSection({
           </thead>
           <tbody className="divide-y divide-gray-100 bg-white">
             {data.map((policy: ZccWebPolicy, i: number) => {
-              const rowKey = String(policy.id ?? i);
+              const rowKey = String(policy.zcc_key ?? policy.id ?? i);
               const isExpanded = expandedId === rowKey;
 
               // Derived helpers from raw_config fields
@@ -7973,9 +8817,9 @@ function AppProfilesSection({
                         : <span className="text-gray-400 text-xs">-</span>}
                     </td>
                     <td className="px-3 py-2">
-                      {policy.id && (
+                      {(policy.zcc_key ?? policy.id) != null && (
                         <button
-                          onClick={() => setVisualizerPolicy({ id: String(policy.id), name: policy.name ?? String(policy.id) })}
+                          onClick={() => setVisualizerPolicy({ id: String(policy.zcc_key ?? policy.id), name: policy.name ?? String(policy.id) })}
                           className="text-xs text-zs-600 hover:text-zs-800 underline underline-offset-2 transition-colors"
                         >
                           Visualize Traffic Profile
@@ -8088,6 +8932,11 @@ function AppProfilesSection({
                             </div>
                           )}
 
+
+                          <details>
+                            <summary className="cursor-pointer text-gray-500 font-medium">Full policy record (includes policy token and passwords)</summary>
+                            <div className="mt-2">{zccCell(policy)}</div>
+                          </details>
                         </div>
                       </td>
                     </tr>
@@ -8103,6 +8952,7 @@ function AppProfilesSection({
       </div>
       {visualizerPolicy && (
         <AppProfileVisualizer
+          tenantId={tenantId}
           tenantName={tenantName}
           policyId={visualizerPolicy.id}
           policyName={visualizerPolicy.name}
@@ -8152,7 +9002,7 @@ function ZccTab({
       {/* Policy */}
       <SectionGroup title="Policy" isOpen={!!groups.policy} onToggle={() => toggleGroup("policy")}>
         <Accordion title="App Profiles (Web Policies)" isOpen={!!open.webPolicies} onToggle={() => toggle("webPolicies")}>
-          <AppProfilesSection tenantName={tenant.name} isOpen={!!open.webPolicies} />
+          <AppProfilesSection tenantId={tenant.id} tenantName={tenant.name} isOpen={!!open.webPolicies} />
         </Accordion>
         <Accordion title="Bypass App Services" isOpen={!!open.webAppServices} onToggle={() => toggle("webAppServices")}>
           <ZccReadOnlySection<ZccWebAppService>
@@ -8196,6 +9046,47 @@ function ZccTab({
             queryFn={() => listAdminRoles(tenant.name)}
             isOpen={!!open.adminRoles}
             emptyMessage="No admin roles"
+          />
+        </Accordion>
+        <Accordion title="Company Info" isOpen={!!open.companyInfo} onToggle={() => toggle("companyInfo")}>
+          <ZccSettingsSection
+            queryKey={["zcc-company-info", tenant.name]}
+            queryFn={() => getCompanyInfo(tenant.name)}
+            isOpen={!!open.companyInfo}
+            emptyMessage="No company info imported"
+          />
+        </Accordion>
+        <Accordion title="Admin Users" isOpen={!!open.zccAdminUsers} onToggle={() => toggle("zccAdminUsers")}>
+          <ZccRecordListSection
+            queryKey={["zcc-admin-users", tenant.name]}
+            queryFn={() => listZccAdminUsers(tenant.name)}
+            isOpen={!!open.zccAdminUsers}
+            emptyMessage="No admin users imported"
+            nameKeys={["user_name", "name"]}
+          />
+        </Accordion>
+        <Accordion title="Device Cleanup" isOpen={!!open.deviceCleanup} onToggle={() => toggle("deviceCleanup")}>
+          <ZccSettingsSection
+            queryKey={["zcc-device-cleanup", tenant.name]}
+            queryFn={() => getDeviceCleanup(tenant.name)}
+            isOpen={!!open.deviceCleanup}
+            emptyMessage="No device cleanup settings imported"
+          />
+        </Accordion>
+        <Accordion title="ZPA Group Entitlements" isOpen={!!open.zpaEntitlements} onToggle={() => toggle("zpaEntitlements")}>
+          <ZccSettingsSection
+            queryKey={["zcc-entitlement-zpa", tenant.name]}
+            queryFn={() => getZpaEntitlements(tenant.name)}
+            isOpen={!!open.zpaEntitlements}
+            emptyMessage="No ZPA entitlements imported"
+          />
+        </Accordion>
+        <Accordion title="ZDX Group Entitlements" isOpen={!!open.zdxEntitlements} onToggle={() => toggle("zdxEntitlements")}>
+          <ZccSettingsSection
+            queryKey={["zcc-entitlement-zdx", tenant.name]}
+            queryFn={() => getZdxEntitlements(tenant.name)}
+            isOpen={!!open.zdxEntitlements}
+            emptyMessage="No ZDX entitlements imported"
           />
         </Accordion>
         <Accordion title="Fail Open Policy" isOpen={!!open.failOpenPolicy} onToggle={() => toggle("failOpenPolicy")}>
@@ -8570,12 +9461,12 @@ function ZccFailOpenPolicySection({ tenantName, isOpen }: { tenantName: string; 
   if (error) return <ErrorMessage message={error instanceof Error ? error.message : "Failed to load"} />;
   if (!data || data.length === 0) return <p className="text-sm text-gray-400 px-3 py-4">No fail open policy configured</p>;
   const p = data[0];
-  const rows: [string, string][] = [
+  const rows: [string, unknown][] = [
     ["Fail Open Enabled", (p as Record<string, unknown>)["enable_fail_open"] ? "Yes" : "No"],
     ["Active", p.active ? "Yes" : "No"],
     ...(Object.entries(p)
       .filter(([k]) => !["id", "name", "enable_fail_open", "active"].includes(k))
-      .map(([k, v]): [string, string] => [k, String(v ?? "-")])),
+      .map(([k, v]): [string, unknown] => [k, v])),
   ];
   return (
     <div className="overflow-x-auto">
@@ -8590,7 +9481,7 @@ function ZccFailOpenPolicySection({ tenantName, isOpen }: { tenantName: string; 
           {rows.map(([k, v]) => (
             <tr key={k}>
               <td className="px-3 py-2 text-gray-600 font-medium">{k}</td>
-              <td className="px-3 py-2 text-gray-900">{v}</td>
+              <td className="px-3 py-2 text-gray-900">{zccCell(v)}</td>
             </tr>
           ))}
         </tbody>
@@ -8622,7 +9513,7 @@ function ZccWebPrivacySection({ tenantName, isOpen }: { tenantName: string; isOp
           {rows.map(([k, v]) => (
             <tr key={k}>
               <td className="px-3 py-2 text-gray-600 font-medium">{k}</td>
-              <td className="px-3 py-2 text-gray-900">{String(v ?? "-")}</td>
+              <td className="px-3 py-2 text-gray-900">{zccCell(v)}</td>
             </tr>
           ))}
         </tbody>
@@ -8670,7 +9561,7 @@ export default function TenantWorkspacePage() {
 
   // Determine active tab from URL segment
   const pathSegment = location.pathname.split("/").pop() as TabId | undefined;
-  const activeTab: TabId = (["zia", "zpa", "zdx", "zcc", "zid"].includes(pathSegment ?? "") ? pathSegment : "zia") as TabId;
+  const activeTab: TabId = (["zia", "zpa", "zdx", "zcc", "zid", "sim"].includes(pathSegment ?? "") ? pathSegment : "zia") as TabId;
 
   const { data: tenant, isLoading, error } = useQuery({
     queryKey: ["tenant", Number(id)],
@@ -8721,6 +9612,7 @@ export default function TenantWorkspacePage() {
     { id: "zdx", label: "ZDX", show: true },
     { id: "zcc", label: "ZCC", show: hasZcc },
     { id: "zid", label: "ZID", show: true },
+    { id: "sim", label: "Policy & Traffic Path Simulator", show: true },
   ];
 
   // If trying to view ZPA tab but no ZPA, redirect to ZIA
@@ -8808,6 +9700,7 @@ export default function TenantWorkspacePage() {
       {activeTab === "zdx" && <ZdxTab key={tenant.id} tenant={tenant} />}
       {activeTab === "zcc" && <ZccTab key={tenant.id} tenant={tenant} />}
       {activeTab === "zid" && <ZidTab key={tenant.id} tenant={tenant} />}
+      {activeTab === "sim" && <SimulatorTab key={tenant.id} tenant={tenant} />}
 
       {importModal && (
         <ImportProductModal

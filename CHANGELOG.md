@@ -4,6 +4,47 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [Unreleased]
+
+---
+
+## [4.0.0] - 2026-12-07
+
+This release formally deprecates the terminal interface and adds the Policy & Traffic Path Simulator, tenant comparison, and much broader ZIA, ZPA, ZCC and ZDX coverage in the web UI.
+
+### Deprecated
+
+- **The TUI** is deprecated. It is unsupported: there is no guarantee its features work as intended, and no new features or fixes are planned. Nothing is removed in this release.
+
+### Added
+
+- **Policy & Traffic Path Simulator** — a new tenant workspace tab that evaluates a destination against imported ZCC, ZPA and ZIA policy for a chosen OS, app profile and location, with a path diagram and expandable per-engine results. It covers ZCC bypass and PAC, ZPA, and ZIA firewall, DNS, URL filtering, SSL inspection, cloud app control and security exceptions, and runs from the local cache apart from a cached live URL category lookup. Built on the traffic simulator contributed by [@jpeavy-zs](https://github.com/jpeavy-zs) in #129.
+- **Tenant comparison** — compare ZIA or ZPA configuration between two tenants and download the report.
+- **Broader ZIA import** — 65 more resource types are imported and shown read-only in the ZIA tab. Run an import to populate them.
+- **Broader ZPA import** — 54 more resource types, including seven policy types, are imported and shown read-only in the ZPA tab. A feature the tenant lacks is recorded as unavailable instead of failing the import.
+- **ZPA app segment bulk create** — a CSV template, field reference, dry-run preview and background bulk create in the Applications tab.
+- **Broader ZDX views** — device health, events, applications, web probes and cloud path; application scores; alerts; software inventory; department and location filters. Deep traces can be started, viewed and stopped from the web.
+- **More ZCC views** — company info, admin users, device cleanup and group entitlements are shown read-only in the ZCC tab.
+
+### Changed
+
+- **ZPA access policy display** — SCIM group and SAML attribute names are resolved, and segment specificity ordering is corrected.
+- **Zscaler SDK** — `zscaler-sdk-python` is updated to 1.11.5.
+- **Dependency updates** — react-router-dom is updated to 7, along with other dependencies, the base image and CI actions.
+
+### Fixed
+
+- **ZDX search and time windows** — device and user search now filter results, the selected time window is applied, and long lists are read across pages.
+- **ZCC import coverage** — lists are read in full, app profiles for all five operating systems are kept (including each default policy), and previously dropped fields are retained. Run an import to refresh.
+- **ZCC import safety** — a partial or refused fetch no longer marks stored objects deleted.
+- **Tenant comparison** — false differences are removed, and unconfigured features are treated as unavailable.
+- **Audit log status color** — successful entries now show a green badge instead of red, and partial ones amber.
+- **Background job ownership** — a job's progress stream and cancel endpoint are now limited to whoever may act on that job.
+- **Audit log and task list scoping** — non-admin users now see audit entries and scheduled tasks only for tenants they are entitled to.
+- **Role checks** — the simulator and the ZCC disabled-resources reset are limited to the user role, and the reset is audited.
+
+---
+
 ## [3.6.4] - 2026-10-30
 
 A security maintenance release, with build and CI plumbing.

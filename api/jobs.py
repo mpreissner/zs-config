@@ -1,8 +1,9 @@
 """In-memory job store for background tasks that stream progress via SSE."""
+
 import uuid
 import threading
 import time
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, Iterable, List, Optional, Tuple
 
 # Finished jobs are retained this long so a client that reconnects late can
 # still read the outcome, then pruned to keep the store from growing forever.
@@ -16,12 +17,24 @@ class _JobStore:
         self._jobs: Dict[str, Dict[str, Any]] = {}
         self._lock = threading.Lock()
 
-    def create(self, key: Optional[str] = None) -> str:
+    def create(
+        self,
+        key: Optional[str] = None,
+        *,
+        owner_id: int,
+        tenant_ids: Iterable[int] = (),
+        admin_ok: bool = False,
+    ) -> str:
         """Register a new running job.
 
         ``key`` optionally identifies what the job operates on (e.g.
         ``"import:12:ZIA"``) so a client that lost the job_id can find the
         still-running job again via find_active().
+
+        ``owner_id``, ``tenant_ids`` and ``admin_ok`` record who may follow or
+        cancel the job; see api/routers/jobs.py. ``tenant_ids`` also lets
+        anyone entitled to all of them in, so a job started by one user of a
+        shared tenant can be reattached to by another.
         """
         job_id = uuid.uuid4().hex[:12]
         with self._lock:
@@ -32,12 +45,22 @@ class _JobStore:
                 "result": None,
                 "error": None,
                 "key": key,
+                "owner_id": owner_id,
+                "tenant_ids": frozenset(tenant_ids),
+                "admin_ok": admin_ok,
                 "started_at": time.time(),
                 "finished_at": None,
             }
         return job_id
 
-    def create_unique(self, key: str) -> Tuple[str, bool]:
+    def create_unique(
+        self,
+        key: str,
+        *,
+        owner_id: int,
+        tenant_ids: Iterable[int] = (),
+        admin_ok: bool = False,
+    ) -> Tuple[str, bool]:
         """Create a job for ``key`` unless one is already running.
 
         Returns ``(job_id, created)``. Atomic, so two simultaneous requests
@@ -55,6 +78,9 @@ class _JobStore:
                 "result": None,
                 "error": None,
                 "key": key,
+                "owner_id": owner_id,
+                "tenant_ids": frozenset(tenant_ids),
+                "admin_ok": admin_ok,
                 "started_at": time.time(),
                 "finished_at": None,
             }
@@ -64,7 +90,8 @@ class _JobStore:
         """Drop finished jobs past their TTL. Caller must hold the lock."""
         cutoff = time.time() - _FINISHED_TTL_SECONDS
         stale = [
-            jid for jid, job in self._jobs.items()
+            jid
+            for jid, job in self._jobs.items()
             if job["finished_at"] is not None and job["finished_at"] < cutoff
         ]
         for jid in stale:
@@ -132,6 +159,14 @@ class _JobStore:
         with self._lock:
             job = self._jobs.get(job_id)
             return bool(job and job["status"] == "cancel_requested")
+
+    def access(self, job_id: str) -> Optional[Tuple[int, frozenset, bool]]:
+        """``(owner_id, tenant_ids, admin_ok)`` for a job, or None."""
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if not job:
+                return None
+            return job["owner_id"], job["tenant_ids"], job["admin_ok"]
 
     def snapshot(
         self, job_id: str

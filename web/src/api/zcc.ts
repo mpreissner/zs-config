@@ -49,6 +49,8 @@ export interface ZccForwardingProfile {
 
 export interface ZccWebPolicy {
   id?: string;
+  // Unique across operating systems; the default policy of each OS has id 0.
+  zcc_key?: string;
   name?: string;
   [key: string]: unknown;
 }
@@ -102,6 +104,8 @@ export interface ZccProcessApp {
   active?: string;
   [key: string]: unknown;
 }
+
+export type ZccRecord = Record<string, unknown>;
 
 export interface ZccRemoveBody {
   udids: string[];
@@ -165,6 +169,21 @@ export const listFailOpenPolicies = (tenant: string): Promise<ZccFailOpenPolicy[
 
 export const getWebPrivacy = (tenant: string): Promise<ZccWebPrivacy> =>
   apiFetch<ZccWebPrivacy>(`${base(tenant)}/web-privacy`);
+
+export const listAdminUsers = (tenant: string): Promise<ZccRecord[]> =>
+  apiFetch<ZccRecord[]>(`${base(tenant)}/admin-users`);
+
+export const getCompanyInfo = (tenant: string): Promise<ZccRecord> =>
+  apiFetch<ZccRecord>(`${base(tenant)}/company-info`);
+
+export const getDeviceCleanup = (tenant: string): Promise<ZccRecord> =>
+  apiFetch<ZccRecord>(`${base(tenant)}/device-cleanup`);
+
+export const getZpaEntitlements = (tenant: string): Promise<ZccRecord> =>
+  apiFetch<ZccRecord>(`${base(tenant)}/entitlements/zpa`);
+
+export const getZdxEntitlements = (tenant: string): Promise<ZccRecord> =>
+  apiFetch<ZccRecord>(`${base(tenant)}/entitlements/zdx`);
 
 export const listIpAppsPredefined = (tenant: string): Promise<ZccIpApp[]> =>
   apiFetch<ZccIpApp[]>(`${base(tenant)}/ip-apps/predefined`);

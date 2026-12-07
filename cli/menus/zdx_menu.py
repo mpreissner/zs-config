@@ -20,6 +20,7 @@ console = Console()
 # Time range picker
 # ------------------------------------------------------------------
 
+
 def _pick_time_range() -> int:
     """Returns hours: 2, 4, 8, or 24."""
     result = questionary.select(
@@ -38,11 +39,10 @@ def _pick_time_range() -> int:
 # Device picker helper
 # ------------------------------------------------------------------
 
+
 def _pick_device(client, hours: int) -> Optional[dict]:
     """Search for devices and let the user select one. Returns device dict or None."""
-    search = questionary.text(
-        "Search devices (hostname / email, or blank for all):"
-    ).ask()
+    search = questionary.text("Search devices (hostname / email, or blank for all):").ask()
     if search is None:
         return None
 
@@ -72,6 +72,7 @@ def _pick_device(client, hours: int) -> Optional[dict]:
 # ------------------------------------------------------------------
 # Main ZDX menu
 # ------------------------------------------------------------------
+
 
 def zdx_menu():
     client, tenant = get_zdx_client()
@@ -116,8 +117,10 @@ def zdx_menu():
 # Device Lookup & Health
 # ------------------------------------------------------------------
 
+
 def _device_health_menu(client, tenant):
     from services.zdx_service import ZDXService
+
     service = ZDXService(client, tenant_id=tenant.id)
 
     hours = _pick_time_range()
@@ -138,12 +141,17 @@ def _device_health_menu(client, tenant):
 
     health = summary.get("health") or {}
     events = summary.get("events") or []
+    for section, message in (summary.get("errors") or {}).items():
+        console.print(f"[yellow]⚠ {section} unavailable: {message}[/yellow]")
+    if summary.get("errors"):
+        questionary.press_any_key_to_continue("Press any key to continue...").ask()
 
     lines = []
 
     # --- Device info panel ---
     from rich.panel import Panel
     from rich.text import Text
+
     info = Text()
     info.append(f"Device: ", style="bold")
     info.append(f"{device_name}\n")
@@ -177,12 +185,14 @@ def _device_health_menu(client, tenant):
             # Show raw health as JSON if no metrics list
             import json
             from rich.syntax import Syntax
+
             syntax = Syntax(json.dumps(health, indent=2, default=str), "json", theme="monokai")
             all_lines += render_rich_to_lines(syntax)
     else:
         all_lines += render_rich_to_lines(
-            Panel("[dim]No health metrics available for this time window.[/dim]",
-                  border_style="dim")
+            Panel(
+                "[dim]No health metrics available for this time window.[/dim]", border_style="dim"
+            )
         )
 
     # --- Events table ---
@@ -210,6 +220,7 @@ def _device_health_menu(client, tenant):
 # ------------------------------------------------------------------
 # App Performance on Device
 # ------------------------------------------------------------------
+
 
 def _app_performance_menu(client, tenant):
     hours = _pick_time_range()
@@ -251,6 +262,7 @@ def _app_performance_menu(client, tenant):
 
     from cli.banner import capture_banner
     from cli.scroll_view import render_rich_to_lines, scroll_view
+
     scroll_view(render_rich_to_lines(table), header_ansi=capture_banner())
 
     # Let user pick an app for detail view
@@ -274,6 +286,7 @@ def _app_performance_menu(client, tenant):
 
     import json
     from rich.syntax import Syntax
+
     syntax = Syntax(json.dumps(detail, indent=2, default=str), "json", theme="monokai")
     scroll_view(render_rich_to_lines(syntax), header_ansi=capture_banner())
 
@@ -282,8 +295,10 @@ def _app_performance_menu(client, tenant):
 # User Lookup
 # ------------------------------------------------------------------
 
+
 def _user_lookup_menu(client, tenant):
     from services.zdx_service import ZDXService
+
     service = ZDXService(client, tenant_id=tenant.id)
 
     query = questionary.text("Search users (email / name):").ask()
@@ -318,12 +333,14 @@ def _user_lookup_menu(client, tenant):
 
     from cli.banner import capture_banner
     from cli.scroll_view import render_rich_to_lines, scroll_view
+
     scroll_view(render_rich_to_lines(table), header_ansi=capture_banner())
 
 
 # ------------------------------------------------------------------
 # Application Scores
 # ------------------------------------------------------------------
+
 
 def _app_scores_menu(client, tenant):
     hours = _pick_time_range()
@@ -341,7 +358,9 @@ def _app_scores_menu(client, tenant):
         questionary.press_any_key_to_continue("Press any key to continue...").ask()
         return
 
-    table = Table(title=f"Application ZDX Scores — last {hours}h ({len(apps)} apps)", show_lines=False)
+    table = Table(
+        title=f"Application ZDX Scores — last {hours}h ({len(apps)} apps)", show_lines=False
+    )
     table.add_column("App Name")
     table.add_column("App ID", style="dim")
     table.add_column("ZDX Score")
@@ -369,12 +388,14 @@ def _app_scores_menu(client, tenant):
 
     from cli.banner import capture_banner
     from cli.scroll_view import render_rich_to_lines, scroll_view
+
     scroll_view(render_rich_to_lines(table), header_ansi=capture_banner())
 
 
 # ------------------------------------------------------------------
 # Deep Trace
 # ------------------------------------------------------------------
+
 
 def _deep_trace_menu(client, tenant):
     hours = _pick_time_range()
@@ -435,16 +456,19 @@ def _list_deep_traces(client, tenant, hours: int):
     table.add_column("App")
 
     for t in traces:
-        trace_id = str(t.get("id") or t.get("traceId") or "—")
-        session = t.get("sessionName") or t.get("name") or "—"
+        trace_id = str(t.get("trace_id") or t.get("id") or "—")
+        session = (t.get("trace_details") or {}).get("session_name") or "—"
         status = t.get("status") or "—"
         created = str(t.get("createdAt") or t.get("startTime") or "—")
         app = t.get("appName") or t.get("app") or "—"
-        status_style = "green" if status == "COMPLETE" else ("yellow" if status == "RUNNING" else "dim")
+        status_style = (
+            "green" if status == "COMPLETE" else ("yellow" if status == "RUNNING" else "dim")
+        )
         table.add_row(trace_id, session, f"[{status_style}]{status}[/{status_style}]", created, app)
 
     from cli.banner import capture_banner
     from cli.scroll_view import render_rich_to_lines, scroll_view
+
     scroll_view(render_rich_to_lines(table), header_ansi=capture_banner())
 
 
@@ -489,10 +513,11 @@ def _start_deep_trace(client, tenant, hours: int):
             questionary.press_any_key_to_continue("Press any key to continue...").ask()
             return
 
-    trace_id = result.get("id") or result.get("traceId") or "?"
+    trace_id = result.get("trace_id") or result.get("id") or "?"
     console.print(f"[green]✓ Deep trace started — ID: {trace_id}[/green]")
 
     from services import audit_service
+
     audit_service.log(
         product="ZDX",
         operation="start_deep_trace",
@@ -508,6 +533,7 @@ def _start_deep_trace(client, tenant, hours: int):
     # Poll status until complete or user exits
     if questionary.confirm("Poll trace status until complete?", default=True).ask():
         import time
+
         console.print("[dim]Polling every 5 seconds. Press Ctrl+C to stop polling.[/dim]")
         try:
             for _ in range(24):  # max 2 minutes
@@ -538,8 +564,8 @@ def _pick_trace(client, device_id: str, device_name: str) -> Optional[dict]:
 
     choices = [
         questionary.Choice(
-            f"{t.get('sessionName') or t.get('name') or 'trace'} "
-            f"[{t.get('status') or '?'}] (ID: {t.get('id') or t.get('traceId') or '?'})",
+            f"{(t.get('trace_details') or {}).get('session_name') or 'trace'} "
+            f"[{t.get('status') or '?'}] (ID: {t.get('trace_id') or t.get('id') or '?'})",
             value=t,
         )
         for t in traces
@@ -560,7 +586,7 @@ def _view_deep_trace(client, tenant, hours: int):
         questionary.press_any_key_to_continue("Press any key to continue...").ask()
         return
 
-    trace_id = str(trace.get("id") or trace.get("traceId") or "")
+    trace_id = str(trace.get("trace_id") or trace.get("id") or "")
 
     with console.status("Fetching trace details..."):
         try:
@@ -574,6 +600,7 @@ def _view_deep_trace(client, tenant, hours: int):
     from rich.syntax import Syntax
     from cli.banner import capture_banner
     from cli.scroll_view import render_rich_to_lines, scroll_view
+
     syntax = Syntax(json.dumps(detail, indent=2, default=str), "json", theme="monokai")
     scroll_view(render_rich_to_lines(syntax), header_ansi=capture_banner())
 
@@ -591,8 +618,8 @@ def _stop_deep_trace(client, tenant, hours: int):
         questionary.press_any_key_to_continue("Press any key to continue...").ask()
         return
 
-    trace_id = str(trace.get("id") or trace.get("traceId") or "")
-    session_name = trace.get("sessionName") or trace.get("name") or trace_id
+    trace_id = str(trace.get("trace_id") or trace.get("id") or "")
+    session_name = (trace.get("trace_details") or {}).get("session_name") or trace_id
 
     confirmed = questionary.confirm(
         f"Stop trace '{session_name}' (ID: {trace_id})?", default=True
@@ -604,6 +631,7 @@ def _stop_deep_trace(client, tenant, hours: int):
         client.stop_deep_trace(device_id, trace_id)
         console.print(f"[green]✓ Trace '{session_name}' stopped.[/green]")
         from services import audit_service
+
         audit_service.log(
             product="ZDX",
             operation="stop_deep_trace",

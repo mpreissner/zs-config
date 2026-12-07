@@ -7,7 +7,7 @@ Every operation performed through this toolset is recorded here, providing:
 """
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Collection, Dict, List, Optional
 
 from db.database import get_session
 from db.models import AuditLog
@@ -59,19 +59,21 @@ def log_many(entries: List[Dict[str, Any]]) -> None:
             for kw in entries:
                 resource_id = kw.get("resource_id")
                 resource_name = kw.get("resource_name")
-                session.add(AuditLog(
-                    tenant_id=kw.get("tenant_id"),
-                    timestamp=now,
-                    product=kw["product"],
-                    operation=kw["operation"],
-                    action=kw["action"],
-                    status=kw["status"],
-                    resource_type=kw.get("resource_type"),
-                    resource_id=str(resource_id) if resource_id is not None else None,
-                    resource_name=str(resource_name) if resource_name is not None else None,
-                    details=kw.get("details"),
-                    error_message=kw.get("error_message"),
-                ))
+                session.add(
+                    AuditLog(
+                        tenant_id=kw.get("tenant_id"),
+                        timestamp=now,
+                        product=kw["product"],
+                        operation=kw["operation"],
+                        action=kw["action"],
+                        status=kw["status"],
+                        resource_type=kw.get("resource_type"),
+                        resource_id=str(resource_id) if resource_id is not None else None,
+                        resource_name=str(resource_name) if resource_name is not None else None,
+                        details=kw.get("details"),
+                        error_message=kw.get("error_message"),
+                    )
+                )
     except Exception:
         pass
 
@@ -80,12 +82,20 @@ def get_recent(
     tenant_id: Optional[int] = None,
     product: Optional[str] = None,
     limit: int = 100,
+    tenant_ids: Optional[Collection[int]] = None,
 ) -> List[AuditLog]:
-    """Return recent audit log entries, newest first."""
+    """Return recent audit log entries, newest first.
+
+    tenant_ids restricts the result to those tenants (an empty collection
+    matches nothing, and entries with no tenant are excluded). None means
+    unrestricted.
+    """
     with get_session() as session:
         q = session.query(AuditLog)
         if tenant_id is not None:
             q = q.filter(AuditLog.tenant_id == tenant_id)
+        if tenant_ids is not None:
+            q = q.filter(AuditLog.tenant_id.in_(tenant_ids))
         if product is not None:
             q = q.filter(AuditLog.product == product)
         return q.order_by(AuditLog.timestamp.desc()).limit(limit).all()
