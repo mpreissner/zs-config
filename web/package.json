@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@simplewebauthn/browser": "^13.3.0",
-    "@tanstack/react-query": "^5.108.4",
+    "@tanstack/react-query": "^5.108.7",
     "@tanstack/react-table": "^8.0.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
