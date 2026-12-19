@@ -21,6 +21,17 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from db.database import get_session
 from db.models import ScheduledTask, TaskRunHistory, ZIAResource
+from services.zia_rule_order import (
+    DEFAULT_RULE_TYPES,
+    RULE_PATHS,
+    default_rule_changes,
+    describe_changes,
+    enforce_order,
+    ipv6_enabled,
+    is_default_rule,
+    missing_predefined_message,
+    update_default_rule,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -865,7 +876,15 @@ def _execute_sync_pipeline(
         # against.
         content = [r for r in diff if r.operation not in ("reorder", "delete")]
         deletes = [r for r in diff if r.operation == "delete"]
-        reorders = [r for r in diff if r.operation == "reorder"]
+        # Rule types are positioned by the final pass instead of per-record moves.
+        reorders = [
+            r for r in diff if r.operation == "reorder" and r.resource_type not in RULE_PATHS
+        ]
+        rule_types = [rt for rt in resource_types if rt in RULE_PATHS]
+        source_order, default_updates, rule_warnings = _plan_rule_extras(
+            t_source, t_target, rule_types, label_for_diff
+        )
+        errors.extend(rule_warnings)
 
         _sort_content_batch(content)
         _sort_delete_batch(deletes)
@@ -933,6 +952,56 @@ def _execute_sync_pipeline(
         _apply_batch(content)
         _apply_batch(deletes)
         _apply_batch(reorders)
+
+        def _audit(action, rtype, name, details, error=None):
+            pending_audit.append(
+                dict(
+                    tenant_id=t_target,
+                    product="ZIA",
+                    operation="scheduled_sync",
+                    action=action,
+                    status="FAILURE" if error else "SUCCESS",
+                    resource_type=rtype,
+                    resource_name=name,
+                    details={
+                        "task_id": task_id,
+                        "task_name": t_name,
+                        "source_tenant_id": t_source,
+                        **details,
+                    },
+                    **({"error_message": error} if error else {}),
+                )
+            )
+
+        def _report(rtype, name, operation, message):
+            errors.append(
+                {
+                    "resource_type": rtype,
+                    "resource_name": name,
+                    "operation": operation,
+                    "error": message,
+                }
+            )
+
+        for rtype, name, target_id, source_raw, change in default_updates:
+            try:
+                update_default_rule(target_client, rtype, target_id, source_raw)
+            except Exception as exc:
+                _report(rtype, name, "update", str(exc))
+                _audit("UPDATE", rtype, name, {"change": change}, str(exc))
+                continue
+            synced += 1
+            _report(rtype, name, "update", f"INFO: default rule changed: {change}")
+            _audit("UPDATE", rtype, name, {"change": change})
+
+        for rtype, positions in source_order.items():
+            moved, problems = enforce_order(target_client, rtype, positions)
+            for name, position in moved:
+                synced += 1
+                _audit("REORDER", rtype, name, {"position": position})
+            for name, message in problems:
+                _report(rtype, name, "reorder", message)
+                _audit("REORDER", rtype, name, {}, message)
 
         # 9. Activate target if any resources were pushed
         if synced > 0:
@@ -2044,6 +2113,94 @@ def _remap_refs(
     return payload, dropped
 
 
+# Reference fields that decide which traffic a rule (or service group) matches.
+_MATCH_REF_FIELDS = frozenset(
+    {
+        "source_ip_groups",
+        "src_ip_groups",
+        "dest_ip_groups",
+        "src_ipv6_groups",
+        "dest_ipv6_groups",
+        "nw_services",
+        "nw_service_groups",
+        "nw_application_groups",
+        "services",
+    }
+)
+
+
+def _target_order(target_tenant_id: int, rtype: str, zia_id: str) -> Optional[int]:
+    with get_session() as session:
+        row = (
+            session.query(ZIAResource)
+            .filter_by(tenant_id=target_tenant_id, resource_type=rtype, zia_id=str(zia_id))
+            .first()
+        )
+        return (row.raw_config or {}).get("order") if row else None
+
+
+def _plan_rule_extras(
+    source_tenant_id: int,
+    target_tenant_id: int,
+    rule_types: List[str],
+    label_name: Optional[str],
+) -> Tuple[Dict[str, List[Tuple[str, int]]], List[tuple], List[Dict[str, str]]]:
+    """Plan what the diff leaves out: default rules, positions, missing predefined rules.
+
+    Returns (source_order, default_updates, warnings).  A label sync positions only
+    labelled rules and never touches default rules, which carry no labels.
+    """
+    target_has_ipv6 = ipv6_enabled(target_tenant_id)
+    source_order: Dict[str, List[Tuple[str, int]]] = {}
+    default_updates: List[tuple] = []
+    warnings: List[Dict[str, str]] = []
+
+    with get_session() as session:
+        for rtype in rule_types:
+            rows = {
+                tid: [
+                    (r.zia_id, r.name, copy.deepcopy(r.raw_config or {}))
+                    for r in session.query(ZIAResource)
+                    .filter_by(tenant_id=tid, resource_type=rtype, is_deleted=False)
+                    .all()
+                ]
+                for tid in (source_tenant_id, target_tenant_id)
+            }
+            target_names = {name for _, name, _ in rows[target_tenant_id]}
+            target_default = next(
+                (r for r in rows[target_tenant_id] if is_default_rule(r[2])), None
+            )
+            for _, name, raw in rows[source_tenant_id]:
+                if label_name is not None and not _has_label(raw, label_name):
+                    continue
+                if is_default_rule(raw):
+                    if rtype in DEFAULT_RULE_TYPES and target_default:
+                        changes = default_rule_changes(raw, target_default[2])
+                        if changes:
+                            default_updates.append(
+                                (rtype, name, target_default[0], raw, describe_changes(changes))
+                            )
+                    continue
+                order = raw.get("order")
+                if name and isinstance(order, int) and order > 0:
+                    source_order.setdefault(rtype, []).append((name, order))
+                if (
+                    raw.get("predefined")
+                    and name not in target_names
+                    and raw.get("state") == "ENABLED"
+                ):
+                    warnings.append(
+                        {
+                            "resource_type": rtype,
+                            "resource_name": name,
+                            "operation": "create",
+                            "error": "WARNING: "
+                            + missing_predefined_message(raw, target_has_ipv6),
+                        }
+                    )
+    return source_order, default_updates, warnings
+
+
 # ---------------------------------------------------------------------------
 # Apply a single diff record to the target
 # ---------------------------------------------------------------------------
@@ -2147,6 +2304,14 @@ def _apply_one(
         created_ids,
     )
 
+    # A rule missing one of the objects it matches traffic on would match more (or
+    # less) than the source does, so leave the target alone and report it.
+    if rtype in RULE_PATHS or rtype == "network_svc_group":
+        unresolved = {f: n for f, n in dropped_refs.items() if f in _MATCH_REF_FIELDS}
+        if unresolved:
+            detail = "; ".join(f"{f}: {', '.join(n)}" for f, n in sorted(unresolved.items()))
+            raise ValueError(f"not applied, unresolved dependencies on the target ({detail})")
+
     # Report references that resolved nowhere.  A scope field that lost *every*
     # ref widens the rule to "Any" rather than narrowing it, so on a create the
     # rule is inserted DISABLED rather than allowed to fire against the whole
@@ -2180,6 +2345,13 @@ def _apply_one(
                         ),
                     }
                 )
+
+    # Content updates keep the target's current position; rules are positioned in
+    # one pass after all writes, when every position is valid.
+    if rtype in RULE_PATHS and rec.operation != "create" and "order" in payload:
+        current_order = _target_order(target_tenant_id, rtype, rec.target_id)
+        if current_order is not None:
+            payload["order"] = current_order
 
     # Clamp reorder operations to the target's valid range
     if rec.operation == "reorder" and "order" in payload:
@@ -2244,3 +2416,6 @@ def _apply_one(
         payload["id"] = rec.target_id
         update_method = getattr(target_client, update_method_name)
         update_method(rec.target_id, payload)
+        # A renamed object is still unknown by its new name in the DB snapshot.
+        if created_ids is not None and rec.name:
+            created_ids.setdefault(rtype, {})[rec.name.strip().lower()] = str(rec.target_id)
