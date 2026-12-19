@@ -23,12 +23,15 @@ from db.database import get_session
 from db.models import ScheduledTask, TaskRunHistory, ZIAResource
 from services.zia_rule_order import (
     DEFAULT_RULE_TYPES,
+    IPV6_RULE_TYPES,
     RULE_PATHS,
     default_rule_changes,
     describe_changes,
     enforce_order,
     ipv6_enabled,
+    ipv6_mismatch_message,
     is_default_rule,
+    live_ipv6_enabled,
     missing_predefined_message,
     update_default_rule,
 )
@@ -442,6 +445,7 @@ def _run_fanout_sync_task(task_id: int, target_tenant_ids: List[int]) -> Optiona
         t_source = task.source_tenant_id
         t_groups = list(task.resource_groups) if task.resource_groups else []
         t_sync_deletes = task.sync_deletes
+        t_skip_ipv6_rules = bool(task.skip_ipv6_rules)
         t_sync_mode = task.sync_mode or "resource_type"
         t_label_name = task.label_name
         t_label_resource_types = (
@@ -514,6 +518,7 @@ def _run_fanout_sync_task(task_id: int, target_tenant_ids: List[int]) -> Optiona
             t_label_resource_types=t_label_resource_types,
             t_source_zia_id=t_source_zia_id,
             t_license_warning=t_license_warning,
+            t_skip_ipv6_rules=t_skip_ipv6_rules,
         )
         all_pending_audit.extend(child_audit)
 
@@ -589,6 +594,7 @@ def _run_single_sync_task(task_id: int) -> Optional[TaskRunHistory]:
         t_target = task.target_tenant_id
         t_groups = list(task.resource_groups) if task.resource_groups else []
         t_sync_deletes = task.sync_deletes
+        t_skip_ipv6_rules = bool(task.skip_ipv6_rules)
         t_sync_mode = task.sync_mode or "resource_type"
         t_label_name = task.label_name
         t_label_resource_types = (
@@ -682,6 +688,7 @@ def _execute_sync_pipeline(
     t_label_resource_types: Optional[List[str]],
     t_source_zia_id: Optional[str],
     t_license_warning: Optional[str],
+    t_skip_ipv6_rules: bool = False,
 ) -> tuple:
     """Run the full sync pipeline for one (source, target) pair.
 
@@ -723,6 +730,29 @@ def _execute_sync_pipeline(
         # 4. Build clients (sessions closed before clients are used)
         source_client = _build_zia_client(t_source)
         target_client = _build_zia_client(t_target)
+
+        # 4a. IPv6 predefined rules follow a setting only the admin portal can
+        # change, so a mismatch stops the run before anything is written.  A label
+        # sync never carries predefined rules.
+        target_has_ipv6: Optional[bool] = None
+        if t_sync_mode != "label" and set(resource_types) & set(IPV6_RULE_TYPES):
+            target_has_ipv6 = live_ipv6_enabled(target_client)
+            mismatch = ipv6_mismatch_message(live_ipv6_enabled(source_client), target_has_ipv6)
+            if mismatch:
+                errors.append(
+                    {
+                        "resource_type": "system",
+                        "resource_name": "ipv6_settings",
+                        "operation": "prerequisite",
+                        "error": (
+                            "WARNING: IPv6 rules skipped, the tenants' IPv6 settings differ"
+                            if t_skip_ipv6_rules
+                            else mismatch
+                        ),
+                    }
+                )
+                if not t_skip_ipv6_rules:
+                    return synced, errors, pending_audit
 
         # 5. Import source state
         from services.zia_import_service import ZIAImportService
@@ -882,7 +912,7 @@ def _execute_sync_pipeline(
         ]
         rule_types = [rt for rt in resource_types if rt in RULE_PATHS]
         source_order, default_updates, rule_warnings = _plan_rule_extras(
-            t_source, t_target, rule_types, label_for_diff
+            t_source, t_target, rule_types, label_for_diff, target_has_ipv6
         )
         errors.extend(rule_warnings)
 
@@ -2144,13 +2174,17 @@ def _plan_rule_extras(
     target_tenant_id: int,
     rule_types: List[str],
     label_name: Optional[str],
+    live_target_ipv6: Optional[bool] = None,
 ) -> Tuple[Dict[str, List[Tuple[str, int]]], List[tuple], List[Dict[str, str]]]:
     """Plan what the diff leaves out: default rules, positions, missing predefined rules.
 
     Returns (source_order, default_updates, warnings).  A label sync positions only
     labelled rules and never touches default rules, which carry no labels.
     """
-    target_has_ipv6 = ipv6_enabled(target_tenant_id)
+    # The imported setting can be stale: a sync imports only the selected types.
+    target_has_ipv6 = (
+        live_target_ipv6 if live_target_ipv6 is not None else ipv6_enabled(target_tenant_id)
+    )
     source_order: Dict[str, List[Tuple[str, int]]] = {}
     default_updates: List[tuple] = []
     warnings: List[Dict[str, str]] = []

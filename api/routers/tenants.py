@@ -706,6 +706,29 @@ class ApplySnapshotRequest(BaseModel):
     wipe_mode: bool = False
     full_clone: bool = False
     activate: bool = True
+    skip_ipv6_rules: bool = False
+
+
+def _ipv6_prerequisite(client, source_tenant_id: int, snap_resources: dict) -> Optional[dict]:
+    """Describe an IPv6 setting mismatch that affects this snapshot's rules, else None."""
+    from services.zia_rule_order import (
+        IPV6_RULE_TYPES,
+        ipv6_enabled,
+        ipv6_mismatch_message,
+        live_ipv6_enabled,
+    )
+
+    if not any(snap_resources.get(rtype) for rtype in IPV6_RULE_TYPES):
+        return None
+    entries = snap_resources.get("ipv6_settings") or []
+    cfg = (entries[0].get("raw_config") or {}) if entries else {}
+    value = cfg.get("ipV6Enabled", cfg.get("ip_v6_enabled"))
+    source = bool(value) if value is not None else ipv6_enabled(source_tenant_id)
+    destination = live_ipv6_enabled(client)
+    message = ipv6_mismatch_message(source, destination)
+    if not message:
+        return None
+    return {"source_enabled": source, "destination_enabled": destination, "message": message}
 
 
 @router.post("/{tenant_id}/snapshots/preview", status_code=202)
@@ -786,6 +809,9 @@ def preview_apply_snapshot(
                     "skips": dry_run.skip_count,
                     "deletes": len(delete_candidates),
                     "items": items,
+                    "ipv6_prerequisite": _ipv6_prerequisite(
+                        client, req.source_tenant_id, snap_resources
+                    ),
                 },
             )
         except Exception as exc:
@@ -828,6 +854,10 @@ def apply_snapshot(
         source_client, _ = _get_import_client(req.source_tenant_id)
 
     client, tenant_name = _get_import_client(tenant_id)
+    if not req.skip_ipv6_rules:
+        prerequisite = _ipv6_prerequisite(client, req.source_tenant_id, snap_resources)
+        if prerequisite:
+            raise HTTPException(status_code=409, detail=prerequisite["message"])
     job_id = store.create(owner_id=user.user_id, tenant_ids=[tenant_id])
 
     def run():

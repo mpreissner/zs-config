@@ -181,6 +181,7 @@ function TaskFormModal({ mode, initial, onClose, onSaved }: TaskFormModalProps) 
   const [intervalValue, setIntervalValue] = useState("4h");
   const [cronValue, setCronValue] = useState(initial?.cron_expression ?? "0 */4 * * *");
   const [syncDeletes, setSyncDeletes] = useState(initial?.sync_deletes ?? false);
+  const [skipIpv6Rules, setSkipIpv6Rules] = useState(initial?.skip_ipv6_rules ?? false);
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
   const [ownerEmail, setOwnerEmail] = useState(initial?.owner_email ?? "");
   const [syncMode, setSyncMode] = useState<"resource_type" | "label">(
@@ -327,6 +328,7 @@ function TaskFormModal({ mode, initial, onClose, onSaved }: TaskFormModalProps) 
       }
       data.resource_groups = syncMode === "resource_type" ? selectedGroups : [];
       data.sync_deletes = syncDeletes;
+      data.skip_ipv6_rules = skipIpv6Rules;
       data.sync_mode = syncMode;
       data.label_name = syncMode === "label" ? labelName.trim() : null;
       data.label_resource_types =
@@ -745,6 +747,29 @@ function TaskFormModal({ mode, initial, onClose, onSaved }: TaskFormModalProps) 
                   <p className="text-xs text-amber-600 mt-0.5">
                     Warning: removes resources from target that are absent from source. This is
                     irreversible once the target is activated.
+                  </p>
+                </div>
+              </label>
+            </div>
+          )}
+
+          {/* IPv6 prerequisite — label syncs never carry the predefined rules */}
+          {taskType === "sync" && syncMode === "resource_type" && (
+            <div>
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={skipIpv6Rules}
+                  onChange={(e) => setSkipIpv6Rules(e.target.checked)}
+                  className="mt-0.5 rounded border-gray-300 text-zs-500 focus:ring-zs-500"
+                />
+                <div>
+                  <span className="text-sm font-medium text-gray-700">
+                    Skip IPv6 rules if the tenants' IPv6 settings differ
+                  </span>
+                  <p className="text-xs text-amber-600 mt-0.5">
+                    Unchecked, a firewall sync fails until IPv6 is enabled or disabled in the
+                    destination ZIA admin portal to match the source.
                   </p>
                 </div>
               </label>

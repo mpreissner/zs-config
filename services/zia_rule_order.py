@@ -77,6 +77,35 @@ def ipv6_enabled(tenant_id: int) -> Optional[bool]:
         return bool(cfg.get("ipV6Enabled", cfg.get("ip_v6_enabled")))
 
 
+IPV6_RULE_TYPES = ("firewall_rule", "firewall_dns_rule")
+
+
+def live_ipv6_enabled(client) -> Optional[bool]:
+    """Read ipV6Enabled from the live tenant; None if it cannot be determined."""
+    try:
+        value = client.zia_get("/zia/api/v1/ipv6config").get("ipV6Enabled")
+    except Exception:
+        return None
+    return None if value is None else bool(value)
+
+
+def ipv6_mismatch_message(source: Optional[bool], destination: Optional[bool]) -> Optional[str]:
+    """The manual prerequisite when the two tenants differ, else None.
+
+    An unknown value on either side is not treated as a mismatch.
+    """
+    if source is None or destination is None or source == destination:
+        return None
+    state = {True: "enabled", False: "disabled"}
+    verb = "Enable" if source else "Disable"
+    return (
+        f"IPv6 is {state[source]} on the source tenant and {state[destination]} on the "
+        f"destination tenant. The setting cannot be changed through the API: {verb} IPv6 "
+        "in the destination ZIA admin portal, activate, and run again, or choose to skip "
+        "IPv6 rules"
+    )
+
+
 def default_rule_changes(source_raw: dict, target_raw: dict) -> Dict[str, Tuple]:
     """Return {source_key: (target_value, source_value)} for syncable default rule fields."""
     return {

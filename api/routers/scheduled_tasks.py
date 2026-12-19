@@ -34,6 +34,7 @@ class SyncTaskCreate(BaseModel):
     resource_groups: Optional[List[str]] = None
     schedule: str  # interval preset or cron expression
     sync_deletes: bool = False
+    skip_ipv6_rules: bool = False
     enabled: bool = True
     owner_email: Optional[str] = None
     sync_mode: str = "resource_type"
@@ -100,6 +101,7 @@ class ScheduledTaskUpdate(BaseModel):
     resource_groups: Optional[List[str]] = None
     schedule: Optional[str] = None
     sync_deletes: Optional[bool] = None
+    skip_ipv6_rules: Optional[bool] = None
     enabled: Optional[bool] = None
     owner_email: Optional[str] = None
     sync_mode: Optional[str] = None
@@ -211,6 +213,7 @@ def _serialize_task(task, last_run=None) -> Dict[str, Any]:
                 "target_tenant_names": tgt_names,
                 "resource_groups": task.resource_groups,
                 "sync_deletes": task.sync_deletes,
+                "skip_ipv6_rules": task.skip_ipv6_rules,
                 "sync_mode": task.sync_mode or "resource_type",
                 "label_name": task.label_name,
                 "label_resource_types": task.label_resource_types,
@@ -351,6 +354,7 @@ def create_task(
                 resource_groups=body.resource_groups,
                 schedule=body.schedule,
                 sync_deletes=body.sync_deletes,
+                skip_ipv6_rules=body.skip_ipv6_rules,
                 enabled=body.enabled,
                 owner_email=body.owner_email,
                 sync_mode=body.sync_mode,
@@ -428,6 +432,7 @@ def update_task(task_id: int, body: ScheduledTaskUpdate, user: AuthUser = Depend
             resource_groups=body.resource_groups,
             schedule=body.schedule,
             sync_deletes=body.sync_deletes,
+            skip_ipv6_rules=body.skip_ipv6_rules,
             enabled=body.enabled,
             owner_email=body.owner_email,
             sync_mode=body.sync_mode,
