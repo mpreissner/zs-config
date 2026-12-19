@@ -100,18 +100,18 @@ async def lifespan(app: FastAPI):
 
     start_scheduler()
 
-    from services.update_notify_service import check_and_notify
+    from services.update_check_service import refresh_latest_version
     from datetime import datetime, timedelta
     from apscheduler.schedulers.background import BackgroundScheduler as _BS
     from apscheduler.triggers.interval import IntervalTrigger
 
     _update_scheduler = _BS()
     _update_scheduler.add_job(
-        check_and_notify,
-        IntervalTrigger(hours=24),
-        id="update_notify_daily",
+        refresh_latest_version,
+        IntervalTrigger(hours=1),
+        id="update_check_hourly",
         replace_existing=True,
-        next_run_time=datetime.now() + timedelta(hours=24),
+        next_run_time=datetime.now(),
     )
 
     def _renew_certificate() -> None:

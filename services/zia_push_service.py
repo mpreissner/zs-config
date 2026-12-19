@@ -39,13 +39,25 @@ import re
 import secrets
 import string
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from services.zia_extra_resources import IMPORT_ONLY_TYPES
 from services.zia_import_service import (
     SETTINGS_METADATA_FIELDS,
     SETTINGS_SINGLETONS,
+)
+from services.zia_rule_order import (
+    DEFAULT_RULE_TYPES,
+    RULE_PATHS,
+    default_rule_changes,
+    describe_changes,
+    enforce_order,
+    ipv6_enabled,
+    is_default_rule,
+    is_ipv6_predefined_rule,
+    missing_predefined_message,
+    update_default_rule,
 )
 
 # ---------------------------------------------------------------------------
@@ -100,6 +112,9 @@ PUSH_ORDER: List[str] = [
     "network_service",
     "url_category",
     "bandwidth_class",
+    # Hosted scripts; reference nothing.  Deliberately absent from WIPE_ORDER:
+    # clients point at a PAC file's URL, so a push never deletes one.
+    "pac_file",
     # Tier 2 — aggregate objects
     "network_svc_group",
     "network_app_group",
@@ -206,6 +221,10 @@ SKIP_TYPES: set = {
     "network_app",  # system-defined, read-only
     "cloud_app_policy",  # reference data, not policy
     "cloud_app_ssl_policy",
+    # No write path: push would only ever skip these, so a preview must not
+    # offer them as creates or updates.
+    "sub_cloud",
+    "org_info",
     # Full Clone-only types — pushed via _push_full_clone_entry, never via classify_baseline
     "static_ip",
     "vpn_credential",
@@ -282,6 +301,8 @@ READONLY_FIELDS: set = {
 
 # Resource types that can be deleted during wipe or baseline enforcement.
 _DELETE_METHODS: Dict[str, str] = {
+    # Rollback of a cancelled push only — see the delete pass in classify_baseline.
+    "pac_file": "delete_pac_file",
     "rule_label": "delete_rule_label",
     "time_interval": "delete_time_interval",
     "bandwidth_class": "delete_bandwidth_class",
@@ -505,6 +526,8 @@ class DryRunResult:
     to_delete: List[PushRecord]
     # ID remap populated during classification (preserved for push_classified)
     id_remap: Dict[str, str]
+    # {rtype: [(name, order)]} from the baseline, for the final positioning pass
+    source_order: Dict[str, List[Tuple[str, int]]] = field(default_factory=dict)
 
     @property
     def create_count(self) -> int:
@@ -567,6 +590,8 @@ class ZIAPushService:
         self._full_clone = full_clone
         self._id_remap: Dict[str, str] = {}  # source_id (str) → target_id (str)
         self._target_known_ids: Dict[str, set] = {}  # resource_type → set of zia_ids in target
+        # ZPA IP pool name → target ID, for firewall DNS rules.
+        self._zpa_ip_pool_ids: Dict[str, int] = {}
         # cloud_app_instance name → target instance_id, built lazily on first
         # resolve and reused for the rest of the push.
         self._instance_name_index: Optional[Dict[str, str]] = None
@@ -737,6 +762,13 @@ class ZIAPushService:
         for rtype in ("device_group", "proxy_gateway"):
             self._register_name_remaps(rtype, baseline, existing)
 
+        # ZPA IP pools are not an imported type and their IDs are per tenant, so
+        # learn the target's IDs from the pools its own DNS rules reference.
+        for entry in (existing.get("firewall_dns_rule") or {}).values():
+            pool = entry.get("raw_config", {}).get("zpa_ip_group") or {}
+            if pool.get("name") and pool.get("id"):
+                self._zpa_ip_pool_ids[pool["name"].lower()] = pool["id"]
+
         # CBI profile map: profile name (lowercase) → profile dict.
         # Used to remap cbi_profile UUIDs on ISOLATE url_filtering_rules across tenants.
         try:
@@ -796,6 +828,24 @@ class ZIAPushService:
                         continue
 
                     existing_entry = self._find_existing(existing_for_type, source_id, name)
+                    if rtype in DEFAULT_RULE_TYPES and is_default_rule(raw_config):
+                        changes = existing_entry and default_rule_changes(
+                            raw_config, existing_entry["raw_config"]
+                        )
+                        if changes:
+                            pending.setdefault(rtype, []).append(
+                                dict(
+                                    entry,
+                                    __action="update",
+                                    __target_id=existing_entry["id"],
+                                    __display_name=display_name,
+                                    __managed=True,
+                                    __default_changes=describe_changes(changes),
+                                )
+                            )
+                        else:
+                            skipped.append(PushRecord(rtype, display_name, "skipped"))
+                        continue
                     if existing_entry:
                         target_id = existing_entry["id"]
                         if source_id:
@@ -867,6 +917,11 @@ class ZIAPushService:
                     # settings push provisions it.  Disabled/absent rules are left as
                     # skipped — toggle=OFF / rule-absent is equivalent behaviour to
                     # toggle=OFF / rule-disabled; the settings push handles both.
+                    if is_ipv6_predefined_rule(raw_config) and not ipv6_enabled(self._tenant_id):
+                        rec = PushRecord(rtype, display_name, "skipped:ipv6_disabled")
+                        rec.warnings.append(missing_predefined_message(raw_config, False))
+                        skipped.append(rec)
+                        continue
                     if rtype in _ONE_CLICK_RULE_TYPES and raw_config.get("state") == "ENABLED":
                         pending.setdefault(rtype, []).append(
                             dict(
@@ -1011,7 +1066,8 @@ class ZIAPushService:
         for rtype in ordered_types:
             if rtype in SKIP_TYPES or rtype not in _DELETE_METHODS:
                 continue
-            if rtype in ("allowlist", "denylist"):
+            # pac_file: never delete, clients may be configured with its URL.
+            if rtype in ("allowlist", "denylist", "pac_file"):
                 continue
 
             baseline_entries = resources.get(rtype) or []
@@ -1096,7 +1152,19 @@ class ZIAPushService:
                 entry["__set_order"] = True
             pending[rtype] = creates + updates
 
+        source_order: Dict[str, List[Tuple[str, int]]] = {}
+        for rtype in RULE_PATHS:
+            positions = [
+                (e["name"], (e.get("raw_config") or {}).get("order"))
+                for e in resources.get(rtype) or []
+                if e.get("name") and not is_default_rule(e.get("raw_config") or {})
+            ]
+            positions = [(n, o) for n, o in positions if isinstance(o, int) and o > 0]
+            if positions:
+                source_order[rtype] = positions
+
         return DryRunResult(
+            source_order=source_order,
             skipped=skipped,
             pending=pending,
             to_delete=to_delete,
@@ -1118,7 +1186,30 @@ class ZIAPushService:
             A new DryRunResult.  An ideal post-push result has zero pending
             creates/updates and zero to_delete entries.
         """
-        return self.classify_baseline(baseline, import_progress_callback=import_progress_callback)
+        result = self.classify_baseline(
+            baseline, import_progress_callback=import_progress_callback
+        )
+        existing = self._load_existing_from_db()
+
+        def order_only(rtype: str, entry: dict) -> bool:
+            if rtype not in RULE_PATHS or entry.get("__managed"):
+                return False
+            if entry.get("__action") != "update":
+                return False
+            current = (existing.get(rtype) or {}).get(str(entry.get("__target_id")))
+            if not current:
+                return False
+            raw = dict(entry.get("raw_config") or {})
+            raw["order"] = current["raw_config"].get("order")
+            return self._configs_match(rtype, raw, current["raw_config"])
+
+        # classify_baseline rewrites raw_config["order"] while planning, so this
+        # compares everything except position.
+        for rtype, entries in list(result.pending.items()):
+            result.pending[rtype] = [e for e in entries if not order_only(rtype, e)]
+            if not result.pending[rtype]:
+                del result.pending[rtype]
+        return result
 
     def push_classified(
         self,
@@ -1169,6 +1260,7 @@ class ZIAPushService:
                     user_pending.setdefault(rtype, []).append(entry)
 
         all_records: List[PushRecord] = []
+        pass_num = 1
 
         try:
             # Pass 1a — settings singletons (provisions one-click rules on the target)
@@ -1245,7 +1337,6 @@ class ZIAPushService:
 
             # Pass 2+ — user-defined resources with multi-pass retry
             pending = user_pending
-            pass_num = 1
             while pending:
                 pass_num += 1
                 prev_count = sum(len(v) for v in pending.values())
@@ -1272,6 +1363,20 @@ class ZIAPushService:
 
         except _PushCancelled as exc:
             raise _PushCancelled(all_records + exc.pushed_records)
+
+        # Final pass: position every rule, predefined ones included, and verify live.
+        for rtype, positions in dry_run.source_order.items():
+            moved, problems = enforce_order(self._client, rtype, positions, stop_fn)
+            records = [
+                PushRecord(rtype, n, "updated", [f"moved to position {pos}"]) for n, pos in moved
+            ] + [PushRecord(rtype, n, f"failed:{msg}") for n, msg in problems]
+            for rec in records:
+                all_records.append(rec)
+                if progress_callback:
+                    progress_callback(pass_num, rtype, rec)
+
+        if dry_run.source_order and stop_fn and stop_fn():
+            raise _PushCancelled(all_records)
 
         return all_records
 
@@ -1321,7 +1426,13 @@ class ZIAPushService:
                 rb = self._rollback_delete(rtype, rec.name, rec.zia_id)
             elif rec.is_updated:
                 state = (pre_push.get(rtype) or {}).get(rec.zia_id)
-                if state:
+                if state and is_default_rule(state["raw_config"]) and rtype in DEFAULT_RULE_TYPES:
+                    try:
+                        update_default_rule(self._client, rtype, rec.zia_id, state["raw_config"])
+                        rb = PushRecord(rtype, rec.name, "rollback_restored", zia_id=rec.zia_id)
+                    except Exception as exc:
+                        rb = PushRecord(rtype, rec.name, f"rollback_failed:{str(exc)[:150]}")
+                elif state:
                     rb = self._rollback_update(rtype, rec.name, rec.zia_id, state["raw_config"])
                 else:
                     rb = PushRecord(
@@ -1374,6 +1485,12 @@ class ZIAPushService:
         self, resource_type: str, name: str, zia_id: str, raw_config: dict
     ) -> PushRecord:
         """Restore a resource to its pre-push state using DB-captured config."""
+        if resource_type == "pac_file":
+            try:
+                self._update_pac_file(zia_id, self._build_payload(resource_type, raw_config))
+                return PushRecord(resource_type, name, "rollback_restored", zia_id=zia_id)
+            except Exception as exc:
+                return PushRecord(resource_type, name, f"rollback_failed:{str(exc)[:150]}")
         if resource_type not in _WRITE_METHODS:
             return PushRecord(resource_type, name, "rollback_skipped:no_write_method")
         _, update_method_name = _WRITE_METHODS[resource_type]
@@ -1921,6 +2038,13 @@ class ZIAPushService:
         Falls back to raw strip+normalize if _build_payload raises (e.g. during classify_wipe
         when _target_known_ids is not populated).
         """
+        if resource_type == "pac_file":
+            # A new version is only worth publishing for a script or description
+            # change; the commit message and domain differ between tenants.
+            return all(
+                (baseline_config.get(k) or "") == (existing_config.get(k) or "")
+                for k in ("pacContent", "description")
+            )
         try:
             src = self._normalize(self._build_payload(resource_type, baseline_config))
             tgt = self._normalize(self._build_payload(resource_type, existing_config))
@@ -2010,6 +2134,19 @@ class ZIAPushService:
         action = entry.get("__action", "create")
         target_id = entry.get("__target_id")
 
+        if entry.get("__default_changes"):
+            try:
+                update_default_rule(self._client, resource_type, target_id, raw_config)
+            except Exception as exc:
+                return self._classify_error(resource_type, name, exc)
+            return PushRecord(
+                resource_type,
+                name,
+                "updated",
+                [f"default rule changed: {entry['__default_changes']}"],
+                zia_id=str(target_id),
+            )
+
         if resource_type == "cloud_app_control_rule":
             return self._push_cloud_app_rule(name, source_id, raw_config, action, target_id)
 
@@ -2079,6 +2216,9 @@ class ZIAPushService:
                 return PushRecord(resource_type=resource_type, name=name, status="updated")
             except Exception as exc:
                 return self._classify_error(resource_type, name, exc)
+
+        if resource_type == "pac_file":
+            return self._push_pac_file(name, raw_config, action, target_id)
 
         if resource_type not in _WRITE_METHODS:
             return PushRecord(resource_type=resource_type, name=name, status="skipped")
@@ -2209,13 +2349,13 @@ class ZIAPushService:
             }
             update_payload = payload
             if resource_type in _ORDERED_RULE_TYPES and not entry.get("__managed"):
-                if entry.get("__set_order"):
+                if entry.get("__set_order") and resource_type not in RULE_PATHS:
                     # Order was explicitly set by the ordering mechanism (creates-first
                     # stacking or ascending update sequence) — honor it in the payload.
                     pass  # update_payload already has the correct order from raw_config
                 else:
-                    # Legacy delta path: preserve the target's existing order to avoid
-                    # ordering constraint failures when other rules are in the way.
+                    # Preserve the target's existing order to avoid ordering constraint
+                    # failures; push_classified positions rules once all writes land.
                     target_order = entry.get("__target_order")
                     if target_order is not None:
                         update_payload = dict(payload, order=target_order)
@@ -2334,6 +2474,65 @@ class ZIAPushService:
                     "rule kept DISABLED — scope fields still stripped; resolve manually before enabling (see below)",
                 )
         return payload, record_warnings
+
+    def _push_pac_file(
+        self, name: str, raw_config: dict, action: str, target_id: Optional[str]
+    ) -> PushRecord:
+        """Create a PAC file, or publish the baseline script as a new version."""
+        payload = self._build_payload("pac_file", raw_config)
+        if not payload["pac_content"]:
+            return PushRecord(
+                "pac_file",
+                name,
+                "skipped",
+                ["no script content in the source — re-import the source tenant"],
+            )
+        warnings = []
+        if re.search(r"\$\{(SECONDARY_)?GATEWAY\.", payload["pac_content"]):
+            warnings.append(
+                "script references a subcloud-specific gateway — confirm the target "
+                "tenant has that subcloud"
+            )
+        try:
+            if action == "update" and target_id:
+                self._update_pac_file(target_id, payload)
+                return PushRecord("pac_file", name, "updated", warnings, zia_id=str(target_id))
+            # The hosting domain belongs to the target tenant, never the source.
+            domain = self._target_pac_domain()
+            if domain:
+                payload["domain"] = domain
+            result = self._client.create_pac_file(payload)
+            return PushRecord(
+                "pac_file", name, "created", warnings, zia_id=str(result.get("id", ""))
+            )
+        except Exception as exc:
+            return self._classify_error("pac_file", name, exc)
+
+    def _update_pac_file(self, pac_id, payload: dict) -> None:
+        """Publish payload as a new version on top of the deployed one."""
+        versions = self._client.get_pac_file_versions(int(pac_id))
+        if not versions:
+            raise RuntimeError(f"PAC file {pac_id} has no versions")
+        current = next(
+            (v for v in versions if v.get("pacVersionStatus") == "DEPLOYED"),
+            None,
+        ) or max(versions, key=lambda v: v.get("pacVersion", 0))
+        self._client.update_pac_file_content(int(pac_id), current["pacVersion"], payload)
+
+    def _target_pac_domain(self) -> Optional[str]:
+        from db.database import get_session
+        from db.models import ZIAResource
+
+        with get_session() as session:
+            rows = (
+                session.query(ZIAResource)
+                .filter_by(tenant_id=self._tenant_id, resource_type="pac_file", is_deleted=False)
+                .all()
+            )
+            return next(
+                (r.raw_config["domain"] for r in rows if (r.raw_config or {}).get("domain")),
+                None,
+            )
 
     def _push_cloud_app_rule(
         self,
@@ -2676,6 +2875,7 @@ class ZIAPushService:
             "cloud_app_control_rule": self._norm_cloud_app_control_rule,
             "cloud_app_instance": self._norm_cloud_app_instance,
             "location": self._norm_location,
+            "pac_file": self._norm_pac_file,
             "proxy": self._norm_proxy,
             "root_certificate": self._norm_root_certificate,
             "sandbox_rule": self._norm_sandbox_rule,
@@ -2815,6 +3015,10 @@ class ZIAPushService:
         # Strip server-computed fields that cause schema failures
         for f in ("default_dns_rule_name_used", "is_web_eun_enabled"):
             cfg.pop(f, None)
+        pool = cfg.get("zpa_ip_group") or {}
+        pool_id = self._zpa_ip_pool_ids.get((pool.get("name") or "").lower())
+        if pool_id:
+            cfg["zpa_ip_group"] = dict(pool, id=pool_id)
         self._norm_ref_fields(
             cfg,
             ref_fields=(
@@ -2942,6 +3146,23 @@ class ZIAPushService:
         if not body.get("certTypes"):
             body["certTypes"] = ["PROXY_CHAINING"]
         return body
+
+    def _norm_pac_file(self, cfg: dict) -> dict:
+        """Rebuild the write payload from an imported PAC record.
+
+        The record carries server-side fields (pacUrl, counters, timestamps) and
+        the source tenant's domain, none of which may be sent back.
+        """
+        return {
+            "name": cfg.get("name") or "",
+            "description": cfg.get("description") or "",
+            "pac_content": cfg.get("pacContent") or "",
+            "pac_commit_message": cfg.get("pacCommitMessage") or "Cloned by zs-config",
+            "pac_verification_status": "VERIFY_NOERR",
+            # The imported script is the deployed one, and a new file's first
+            # version has to be deployed.
+            "pac_version_status": "DEPLOYED",
+        }
 
     def _norm_proxy(self, cfg: dict) -> dict:
         """Reduce a third-party proxy to what add_proxy accepts.
@@ -3737,6 +3958,9 @@ def _is_zscaler_managed(resource_type: str, raw_config: dict) -> bool:
       Includes: "Smart Isolation One Click Rule" (ssl_inspection_rule, predefined=True in API
       but guarded by name as belt-and-suspenders in case raw_config was captured without it)
     """
+    # Zscaler's default PAC files carry editable:false and reject writes.
+    if resource_type == "pac_file" and raw_config.get("editable") is False:
+        return True
     if resource_type in (
         "url_filter_cloud_app_settings",
         "advanced_settings",

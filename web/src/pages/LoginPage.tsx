@@ -6,6 +6,7 @@ import { useAuth } from "../context/AuthContext";
 import { login } from "../api/auth";
 import { beginAuthentication, completeAuthentication } from "../api/webauthn";
 import { fetchSsoStatus, ssoLoginUrl } from "../api/sso";
+import { fetchVersionStatus } from "../api/system";
 import zLogo from "../assets/z-logo.jpg";
 
 export default function LoginPage() {
@@ -27,6 +28,14 @@ export default function LoginPage() {
     queryFn: fetchSsoStatus,
     // Public endpoint, but a config change should not require a hard reload.
     staleTime: 60_000,
+    retry: false,
+  });
+
+  // The server checks GitHub hourly; this only re-reads its cached answer.
+  const { data: release } = useQuery({
+    queryKey: ["version-status"],
+    queryFn: fetchVersionStatus,
+    refetchInterval: 10 * 60_000,
     retry: false,
   });
 
@@ -89,6 +98,22 @@ export default function LoginPage() {
             <div className="text-white font-bold text-lg leading-none">zs-config</div>
             <div className="text-blue-200 text-xs">Zscaler Management</div>
           </div>
+          {release && (
+            <div className="ml-auto flex flex-col items-end gap-1">
+              <span className="text-blue-200 text-xs">v{release.version}</span>
+              {release.update_available && (
+                <a
+                  href="https://github.com/mpreissner/zs-config/blob/main/CHANGELOG.md"
+                  target="_blank"
+                  rel="noreferrer"
+                  title={`v${release.latest_version} is available`}
+                  className="rounded-full bg-amber-300 px-2 py-0.5 text-[10px] font-semibold text-amber-900"
+                >
+                  Update Available
+                </a>
+              )}
+            </div>
+          )}
         </div>
         <div className="bg-white rounded-b-xl shadow-lg px-8 py-6">
           {logoutReason && (

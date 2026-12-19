@@ -77,6 +77,8 @@ class TemplateShareRequest(BaseModel):
 class TemplateApplyRequest(BaseModel):
     template_id: int
     wipe_mode: bool = False
+    activate: bool = True
+    skip_ipv6_rules: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -823,8 +825,16 @@ def apply_template_to_tenant(
         tmpl_scope = tmpl.scope or "full"
         # Template snapshot is stored as the resources dict directly
         snap_resources = tmpl.snapshot or {}
+        source_tenant_id = tmpl.source_tenant_id
 
     client, tenant_name = _get_import_client(tenant_id)
+    if not req.skip_ipv6_rules:
+        # Imported here: tenants.py imports this module to register the route.
+        from api.routers.tenants import _ipv6_prerequisite
+
+        prerequisite = _ipv6_prerequisite(client, source_tenant_id, snap_resources)
+        if prerequisite:
+            raise HTTPException(status_code=409, detail=prerequisite["message"])
     job_id = store.create(owner_id=user.user_id, tenant_ids=[tenant_id])
 
     def run():
@@ -915,7 +925,11 @@ def apply_template_to_tenant(
                     dry_run = service.classify_baseline(
                         baseline,
                         import_progress_callback=on_import_progress,
-                        import_resource_types=scoped_types,
+                        # classify_baseline reads the target's IPv6 setting from
+                        # the DB, so a narrowed import has to refresh it too.
+                        import_resource_types=(
+                            scoped_types + ["ipv6_settings"] if scoped_types is not None else None
+                        ),
                     )
                     # dry_run.skipped carries the manual-step reports for entries
                     # the API refuses to create — the proxy gateway and the
@@ -927,6 +941,17 @@ def apply_template_to_tenant(
                     push_records = dry_run.skipped + service.push_classified(
                         dry_run, progress_callback=on_push_progress, stop_fn=stop_fn
                     )
+
+                activated = False
+                activation_error = None
+                if req.activate and (
+                    wiped or any(r.is_created or r.is_updated for r in push_records)
+                ):
+                    try:
+                        client.activate()
+                        activated = True
+                    except Exception as exc:
+                        activation_error = str(exc)
 
                 # Re-import the target so the DB reflects what was pushed.
                 # Narrowed the same way as the pre-push import: nothing outside
@@ -974,7 +999,15 @@ def apply_template_to_tenant(
             ]
             failed_items = wipe_failed_items + push_failed_items
             total_failed = len(failed_items)
-            status = "SUCCESS" if total_failed == 0 else "PARTIAL"
+            if activation_error:
+                warnings.append(
+                    {
+                        "resource_type": "activation",
+                        "name": "activation",
+                        "warnings": [f"Activation failed, changes are pending: {activation_error}"],
+                    }
+                )
+            status = "SUCCESS" if not (total_failed or activation_error) else "PARTIAL"
 
             # Per-resource audit entries — two separate log_many calls so wipe entries
             # get an earlier timestamp than push entries, matching the actual execution
@@ -1046,6 +1079,18 @@ def apply_template_to_tenant(
                     )
             audit_service.log_many(push_audit)
 
+            if activated or activation_error:
+                audit_service.log(
+                    product="ZIA",
+                    operation="activate_zia",
+                    action="UPDATE",
+                    status="SUCCESS" if activated else "FAILURE",
+                    tenant_id=tenant_id,
+                    resource_type="tenant",
+                    resource_name=tenant_name,
+                    error_message=activation_error,
+                )
+
             # Summary entry
             audit_service.log(
                 product="ZIA",
@@ -1078,6 +1123,7 @@ def apply_template_to_tenant(
                     "failed": total_failed,
                     "failed_items": failed_items,
                     "warnings": warnings,
+                    "activated": activated,
                 },
             )
         except Exception as exc:

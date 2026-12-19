@@ -219,6 +219,13 @@ export interface SnapshotPreview {
   skips: number;
   deletes: number;
   items: SnapshotDiffItem[];
+  ipv6_prerequisite: Ipv6Prerequisite | null;
+}
+
+export interface Ipv6Prerequisite {
+  source_enabled: boolean;
+  destination_enabled: boolean;
+  message: string;
 }
 
 export interface ApplySnapshotFailedItem {
@@ -270,6 +277,7 @@ export const applySnapshot = (
   snapshotId: number,
   wipeMode = false,
   fullClone = false,
+  skipIpv6Rules = false,
 ): Promise<JobRef> =>
   apiFetch<JobRef>(`/api/v1/tenants/${targetTenantId}/snapshots/apply`, {
     method: "POST",
@@ -278,5 +286,6 @@ export const applySnapshot = (
       snapshot_id: snapshotId,
       wipe_mode: wipeMode,
       full_clone: fullClone,
+      skip_ipv6_rules: skipIpv6Rules,
     }),
   });

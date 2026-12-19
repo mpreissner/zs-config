@@ -313,6 +313,7 @@ def create_task(
     target_tenant_ids: Optional[List[int]] = None,
     resource_groups: Optional[List[str]] = None,
     sync_deletes: bool = False,
+    skip_ipv6_rules: bool = False,
     enabled: bool = True,
     owner_email: Optional[str] = None,
     sync_mode: str = "resource_type",
@@ -348,6 +349,7 @@ def create_task(
             resource_groups=norm_groups,
             cron_expression=cron_expression,
             sync_deletes=sync_deletes,
+            skip_ipv6_rules=skip_ipv6_rules,
             enabled=enabled,
             owner_email=owner_email or None,
             sync_mode=sync_mode,
@@ -395,6 +397,7 @@ def update_task(
     resource_groups: Optional[List[str]] = None,
     schedule: Optional[str] = None,
     sync_deletes: Optional[bool] = None,
+    skip_ipv6_rules: Optional[bool] = None,
     enabled: Optional[bool] = None,
     owner_email: Optional[str] = None,
     sync_mode: Optional[str] = None,
@@ -485,6 +488,8 @@ def update_task(
                 task.label_name = None
                 task.label_resource_types = None
             task.sync_deletes = eff_sync_deletes
+            if skip_ipv6_rules is not None:
+                task.skip_ipv6_rules = skip_ipv6_rules
         else:
             # import task — sync fields are not meaningful
             task.resource_groups = []
@@ -492,6 +497,7 @@ def update_task(
             task.label_name = None
             task.label_resource_types = None
             task.sync_deletes = False
+            task.skip_ipv6_rules = False
 
         if schedule is not None:
             task.cron_expression = resolve_schedule(schedule)
@@ -697,6 +703,7 @@ def _copy_task(task: ScheduledTask) -> ScheduledTask:
         resource_groups=list(task.resource_groups) if task.resource_groups else [],
         cron_expression=task.cron_expression,
         sync_deletes=task.sync_deletes,
+        skip_ipv6_rules=task.skip_ipv6_rules,
         enabled=task.enabled,
         owner_email=task.owner_email,
         created_at=task.created_at,

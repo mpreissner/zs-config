@@ -16,6 +16,7 @@ import { fetchTenants } from "../api/tenants";
 import { fetchSnapshots } from "../api/zia";
 import { useJobStream, describeProgress } from "../hooks/useJobStream";
 import { cancelJob } from "../api/jobs";
+import { ApiError } from "../api/client";
 import LoadingSpinner from "../components/LoadingSpinner";
 import ErrorMessage from "../components/ErrorMessage";
 import TemplateResourcePicker from "../components/TemplateResourcePicker";
@@ -482,6 +483,7 @@ interface ApplyTemplateResult {
   failed: number;
   failed_items: { resource_type: string; name: string; reason: string }[];
   warnings: { resource_type: string; name: string; warnings: string[] }[];
+  activated?: boolean;
   cancelled?: boolean;
   rolled_back?: number;
   rollback_failed?: number;
@@ -495,6 +497,9 @@ function ApplyTemplateDialog({ template, onClose }: { template: ZIATemplate; onC
   const isScoped = template.scope === "scoped";
   const [applyJobId, setApplyJobId] = useState<string | null>(null);
   const [mutErr, setMutErr] = useState<string | null>(null);
+  //: Set once the API refuses the apply over an IPv6 setting mismatch (409).
+  const [ipv6Blocked, setIpv6Blocked] = useState(false);
+  const [skipIpv6, setSkipIpv6] = useState(false);
 
   const { data: allTenants } = useQuery({
     queryKey: ["tenants"],
@@ -504,9 +509,12 @@ function ApplyTemplateDialog({ template, onClose }: { template: ZIATemplate; onC
 
   const applyMut = useMutation({
     mutationFn: () =>
-      applyTemplate(targetTenantId as number, template.id, wipeMode),
+      applyTemplate(targetTenantId as number, template.id, wipeMode, skipIpv6),
     onSuccess: (data) => { setApplyJobId(data.job_id); setMutErr(null); },
-    onError: (e: Error) => setMutErr(e.message),
+    onError: (e: Error) => {
+      setMutErr(e.message);
+      if (e instanceof ApiError && e.status === 409) setIpv6Blocked(true);
+    },
   });
 
   const {
@@ -579,6 +587,7 @@ function ApplyTemplateDialog({ template, onClose }: { template: ZIATemplate; onC
                     {applyResult.mode === "wipe" && applyResult.wiped > 0 && `${applyResult.wiped} wiped · `}
                     {applyResult.created} created · {applyResult.updated} updated
                     {applyResult.failed > 0 && ` · ${applyResult.failed} failed`}
+                    {applyResult.activated && " · activated"}
                   </p>
                 </div>
 
@@ -636,7 +645,7 @@ function ApplyTemplateDialog({ template, onClose }: { template: ZIATemplate; onC
                 <label className="block text-xs font-medium text-gray-600 mb-1">Target Tenant</label>
                 <select
                   value={targetTenantId}
-                  onChange={(e) => { setTargetTenantId(e.target.value ? Number(e.target.value) : ""); setMutErr(null); }}
+                  onChange={(e) => { setTargetTenantId(e.target.value ? Number(e.target.value) : ""); setMutErr(null); setIpv6Blocked(false); setSkipIpv6(false); }}
                   disabled={isApplyRunning}
                   className="w-full border border-gray-300 rounded-md px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-zs-500 disabled:bg-gray-100"
                 >
@@ -686,6 +695,19 @@ function ApplyTemplateDialog({ template, onClose }: { template: ZIATemplate; onC
                   </label>
                 </div>
               </div>
+
+              {ipv6Blocked && (
+                <label className="flex items-start gap-2 cursor-pointer text-xs text-gray-700">
+                  <input
+                    type="checkbox"
+                    checked={skipIpv6}
+                    onChange={(e) => setSkipIpv6(e.target.checked)}
+                    disabled={isApplyRunning}
+                    className="mt-0.5"
+                  />
+                  <span>Skip IPv6 rules and apply the rest of the template</span>
+                </label>
+              )}
 
               {/* Apply progress */}
               {isApplyRunning && (

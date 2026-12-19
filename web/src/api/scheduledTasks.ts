@@ -10,6 +10,7 @@ export interface ScheduledTask {
   resource_groups: string[];
   cron_expression: string;
   sync_deletes: boolean;
+  skip_ipv6_rules: boolean;
   enabled: boolean;
   owner_email: string | null;
   last_run_at: string | null;
@@ -35,6 +36,7 @@ export interface TaskRunHistory {
   status: string;
   resources_synced: number;
   error_count: number;
+  note_count: number;
   parent_run_id: number | null;
   target_tenant_id: number | null;
   is_parent: boolean;
@@ -63,6 +65,7 @@ export interface CreateScheduledTaskRequest {
   target_tenant_ids?: number[];
   resource_groups?: string[];
   sync_deletes?: boolean;
+  skip_ipv6_rules?: boolean;
   sync_mode?: "resource_type" | "label";
   label_name?: string | null;
   label_resource_types?: string[] | null;

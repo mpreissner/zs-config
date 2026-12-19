@@ -752,6 +752,7 @@ class ScheduledTask(Base):
     label_resource_types = Column(JSON, nullable=True)
     cron_expression = Column(String(128), nullable=False)
     sync_deletes = Column(Boolean, default=False, nullable=False)
+    skip_ipv6_rules = Column(Boolean, default=False, nullable=False)
     enabled = Column(Boolean, default=True, nullable=False)
     owner_email = Column(String(512), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)

@@ -7,9 +7,13 @@ A self-hosted web application for Zscaler OneAPI — manage ZPA, ZIA, ZCC, ZDX, 
 
 ---
 
-## What's New — v4.0.0
+## What's New — v4.0.1
 
-> **v4.0.0 is the current release.** See the [changelog](CHANGELOG.md) for full details.
+> **v4.0.1 is the current release.** See the [changelog](CHANGELOG.md) for full details.
+
+A maintenance release: fixes to cross-tenant clone, scheduled sync and template apply, custom PAC files included in clone, and the version shown on the login screen.
+
+**4.0.0** highlights:
 
 - **Policy & Traffic Path Simulator** — pick a destination, OS, app profile and location, and see how ZCC, ZPA and ZIA policy would treat the traffic, with a path diagram and expandable results per engine. It evaluates from the local cache; only URL category lookups go to ZIA.
 - **Tenant comparison** — compare ZIA or ZPA configuration between two tenants and download the report.
@@ -195,7 +199,7 @@ Optional plugins extend the web UI without being part of the core install. An ad
 - **Policy & Traffic Path Simulator** and **Tenant Comparison** — see [Web UI Features](#web-ui-features)
 - **Audit Log** — immutable record of every operation with full-text search
 - **Encryption at rest** — full SQLite database encryption via SQLCipher (AES-256-CBC); tenant secrets additionally encrypted at the column level (Fernet/AES-256-GCM/ChaCha20); key rotation, FIPS mode, and auto-rotation available in Admin Settings
-- **Update checks** — a daily release check with an optional email from the web UI; shows the changelog and the redeploy command
+- **Update checks** — an hourly release check; the login screen shows the running version and flags a newer release
 
 > [!IMPORTANT]
 > **The legacy terminal interface (TUI) is deprecated as of v4.0.0.** It is unsupported: there is no guarantee that any TUI feature works as intended, and there are no plans to fix broken TUI features or develop new ones. SSO, SCIM, Let's Encrypt, scheduled tasks, the simulator, comparison, and plugins are web-only. The code remains in the repository for now but may be removed in a future release.
