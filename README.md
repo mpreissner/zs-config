@@ -195,7 +195,7 @@ Optional plugins extend the web UI without being part of the core install. An ad
 - **Policy & Traffic Path Simulator** and **Tenant Comparison** — see [Web UI Features](#web-ui-features)
 - **Audit Log** — immutable record of every operation with full-text search
 - **Encryption at rest** — full SQLite database encryption via SQLCipher (AES-256-CBC); tenant secrets additionally encrypted at the column level (Fernet/AES-256-GCM/ChaCha20); key rotation, FIPS mode, and auto-rotation available in Admin Settings
-- **Update checks** — a daily release check with an optional email from the web UI; shows the changelog and the redeploy command
+- **Update checks** — an hourly release check; the login screen shows the running version and flags a newer release
 
 > [!IMPORTANT]
 > **The legacy terminal interface (TUI) is deprecated as of v4.0.0.** It is unsupported: there is no guarantee that any TUI feature works as intended, and there are no plans to fix broken TUI features or develop new ones. SSO, SCIM, Let's Encrypt, scheduled tasks, the simulator, comparison, and plugins are web-only. The code remains in the repository for now but may be removed in a future release.

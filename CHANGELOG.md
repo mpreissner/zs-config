@@ -6,6 +6,20 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- The login screen shows the running version, with an **Update Available** badge when GitHub has a newer release (checked hourly)
+- Clone config creates and updates custom PAC files in the target tenant; default read-only PAC files are left alone and PAC files are never deleted
+
+### Removed
+
+- The daily update check and its email notification settings in Admin Settings
+
+### Fixed
+
+- Clone preview no longer lists updates for default PAC files, or for firewall DNS rules that differ only in the ZPA IP pool ID
+- Import no longer reports a PAC file as changed just because its hit counter moved
+
 ---
 
 ## [4.0.0] - 2026-12-07
