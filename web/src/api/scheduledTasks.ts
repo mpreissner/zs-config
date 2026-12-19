@@ -36,6 +36,7 @@ export interface TaskRunHistory {
   status: string;
   resources_synced: number;
   error_count: number;
+  note_count: number;
   parent_run_id: number | null;
   target_tenant_id: number | null;
   is_parent: boolean;

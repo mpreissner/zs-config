@@ -280,6 +280,15 @@ def _copy_run(run):
     )
 
 
+def _count_entries(entries) -> Dict[str, int]:
+    """Split run entries into real problems and informational notes."""
+    from services.scheduled_sync_engine import _blocking
+
+    entries = entries or []
+    errors = len(_blocking(entries))
+    return {"error_count": errors, "note_count": len(entries) - errors}
+
+
 def _serialize_run(run, include_errors: bool = False) -> Dict[str, Any]:
     duration = None
     if run.finished_at and run.started_at:
@@ -294,7 +303,7 @@ def _serialize_run(run, include_errors: bool = False) -> Dict[str, Any]:
         "duration_seconds": duration,
         "status": run.status,
         "resources_synced": run.resources_synced,
-        "error_count": len(run.errors_json) if run.errors_json else 0,
+        **_count_entries(run.errors_json),
         "parent_run_id": run.parent_run_id,
         "target_tenant_id": run.target_tenant_id,
         "is_parent": run.parent_run_id is None and run.target_tenant_id is None,
@@ -528,7 +537,7 @@ def trigger_task(task_id: int, user: AuthUser = Depends(require_auth)):
                 {
                     "status": run_result.status,
                     "resources_synced": run_result.resources_synced,
-                    "error_count": len(run_result.errors_json) if run_result.errors_json else 0,
+                    **_count_entries(run_result.errors_json),
                     "run_id": run_result.id,
                 },
             )

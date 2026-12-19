@@ -902,6 +902,53 @@ interface RunDetailPanelProps {
   onClose: () => void;
 }
 
+const isNote = (message: string) => message.startsWith("INFO:");
+
+function RunEntries({
+  title,
+  column,
+  textClass,
+  entries,
+}: {
+  title: string;
+  column: string;
+  textClass: string;
+  entries: { resource_type: string; resource_name: string; operation: string; error: string }[];
+}) {
+  if (entries.length === 0) return null;
+  return (
+    <div className="mt-4">
+      <h3 className="text-sm font-semibold text-gray-700 mb-2">{title}</h3>
+      <div className="overflow-hidden shadow ring-1 ring-black ring-opacity-5 rounded-lg">
+        <table className="min-w-full divide-y divide-gray-300 text-xs">
+          <thead className="bg-gray-50">
+            <tr>
+              {["Resource Type", "Resource Name", "Operation", column].map((h) => (
+                <th
+                  key={h}
+                  className="py-2 px-3 text-left font-medium text-gray-500 uppercase tracking-wide"
+                >
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-200 bg-white">
+            {entries.map((e, i) => (
+              <tr key={i}>
+                <td className="py-2 px-3 font-mono text-gray-700">{e.resource_type}</td>
+                <td className="py-2 px-3 text-gray-700">{e.resource_name}</td>
+                <td className="py-2 px-3 text-gray-600">{e.operation}</td>
+                <td className={`py-2 px-3 break-words ${textClass}`}>{e.error}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 function RunDetailPanel({ taskId, runId, tenantNameById, onClose }: RunDetailPanelProps) {
   const { data, isLoading, error } = useQuery({
     queryKey: ["scheduled-task-run-detail", taskId, runId],
@@ -951,41 +998,24 @@ function RunDetailPanel({ taskId, runId, tenantNameById, onClose }: RunDetailPan
                 </div>
                 <div>
                   <p className="text-gray-500">Errors</p>
-                  <p className="font-medium text-red-600">{data.error_count}</p>
+                  <p className={`font-medium ${data.error_count > 0 ? "text-red-600" : "text-gray-900"}`}>{data.error_count}</p>
                 </div>
               </div>
 
-              {data.errors && data.errors.length > 0 && (
-                <div className="mt-4">
-                  <h3 className="text-sm font-semibold text-gray-700 mb-2">Error Details</h3>
-                  <div className="overflow-hidden shadow ring-1 ring-black ring-opacity-5 rounded-lg">
-                    <table className="min-w-full divide-y divide-gray-300 text-xs">
-                      <thead className="bg-gray-50">
-                        <tr>
-                          {["Resource Type", "Resource Name", "Operation", "Error"].map((h) => (
-                            <th
-                              key={h}
-                              className="py-2 px-3 text-left font-medium text-gray-500 uppercase tracking-wide"
-                            >
-                              {h}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-gray-200 bg-white">
-                        {data.errors.map((e, i) => (
-                          <tr key={i}>
-                            <td className="py-2 px-3 font-mono text-gray-700">{e.resource_type}</td>
-                            <td className="py-2 px-3 text-gray-700">{e.resource_name}</td>
-                            <td className="py-2 px-3 text-gray-600">{e.operation}</td>
-                            <td className="py-2 px-3 text-red-600 break-words">{e.error}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
+              <RunEntries
+                title="Error Details"
+                column="Error"
+                textClass="text-red-600"
+                entries={(data.errors ?? []).filter((e) => !isNote(e.error))}
+              />
+              <RunEntries
+                title="Notes"
+                column="Note"
+                textClass="text-gray-600"
+                entries={(data.errors ?? [])
+                  .filter((e) => isNote(e.error))
+                  .map((e) => ({ ...e, error: e.error.replace(/^INFO:\s*/, "") }))}
+              />
             </>
           )}
         </div>
@@ -1391,6 +1421,13 @@ function MonitoringTab({ initialTaskId }: MonitoringTabProps) {
               >
                 {run.error_count} {run.error_count === 1 ? "error" : "errors"}
               </button>
+            ) : run.note_count > 0 ? (
+              <button
+                onClick={() => setDetailRun({ taskId: selectedTaskId!, runId: run.id })}
+                className="text-gray-500 hover:text-gray-700 hover:underline text-sm"
+              >
+                {run.note_count} {run.note_count === 1 ? "note" : "notes"}
+              </button>
             ) : (
               <span className="text-gray-400 text-sm">None</span>
             )}
@@ -1420,6 +1457,13 @@ function MonitoringTab({ initialTaskId }: MonitoringTabProps) {
                     className="text-red-600 hover:text-red-800 hover:underline text-xs font-medium"
                   >
                     {child.error_count} {child.error_count === 1 ? "error" : "errors"}
+                  </button>
+                ) : child.note_count > 0 ? (
+                  <button
+                    onClick={() => setDetailRun({ taskId: selectedTaskId!, runId: child.id })}
+                    className="text-gray-500 hover:text-gray-700 hover:underline text-xs"
+                  >
+                    {child.note_count} {child.note_count === 1 ? "note" : "notes"}
                   </button>
                 ) : (
                   <span className="text-gray-400 text-xs">None</span>
