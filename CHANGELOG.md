@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+---
+
+## [4.0.1] - 2026-12-19
+
+A maintenance release: fixes to cross-tenant clone, scheduled sync and template apply.
+
 ### Added
 
 - The login screen shows the running version, with an **Update Available** badge when GitHub has a newer release (checked hourly)
@@ -15,8 +21,18 @@ All notable changes to this project will be documented in this file.
 
 - The daily update check and its email notification settings in Admin Settings
 
+### Changed
+
+- Clone config, scheduled sync and template apply require the destination's IPv6 setting to match the source when firewall or DNS rules are involved; change it in the ZIA admin portal, or skip the IPv6 rules
+
 ### Fixed
 
+- Clone config and scheduled sync place rules in the source order, and sync differences in the default firewall, DNS and IPS rules
+- Clone config and template apply activate the changes they push
+- Scheduled sync handles renamed objects, and does not write a rule whose match criteria cannot be resolved in the target
+- Predefined IPv6 rules that the destination does not have are reported instead of failing
+- Target tenants in the scheduled task dialog are selected with checkboxes
+- Informational entries in scheduled task run history are no longer shown as errors
 - Clone preview no longer lists updates for default PAC files, or for firewall DNS rules that differ only in the ZPA IP pool ID
 - Import no longer reports a PAC file as changed just because its hit counter moved
 

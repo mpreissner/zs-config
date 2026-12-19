@@ -7,9 +7,13 @@ A self-hosted web application for Zscaler OneAPI — manage ZPA, ZIA, ZCC, ZDX, 
 
 ---
 
-## What's New — v4.0.0
+## What's New — v4.0.1
 
-> **v4.0.0 is the current release.** See the [changelog](CHANGELOG.md) for full details.
+> **v4.0.1 is the current release.** See the [changelog](CHANGELOG.md) for full details.
+
+A maintenance release: fixes to cross-tenant clone, scheduled sync and template apply, custom PAC files included in clone, and the version shown on the login screen.
+
+**4.0.0** highlights:
 
 - **Policy & Traffic Path Simulator** — pick a destination, OS, app profile and location, and see how ZCC, ZPA and ZIA policy would treat the traffic, with a path diagram and expandable results per engine. It evaluates from the local cache; only URL category lookups go to ZIA.
 - **Tenant comparison** — compare ZIA or ZPA configuration between two tenants and download the report.
