@@ -27,6 +27,7 @@ import {
   Tenant,
   ImportResult,
   SnapshotPreview,
+  Ipv6Prerequisite,
   ApplySnapshotResult,
 } from "../api/tenants";
 import { useJobStream, describeProgress } from "../hooks/useJobStream";
@@ -3309,6 +3310,7 @@ function RestoreSnapshotModal({
   const [previewJobId, setPreviewJobId] = useState<string | null>(null);
   const [applyJobId, setApplyJobId] = useState<string | null>(null);
   const [mutErr, setMutErr] = useState<string | null>(null);
+  const [skipIpv6JobId, setSkipIpv6JobId] = useState<string | null>(null);
 
   const previewMut = useMutation({
     mutationFn: () => previewApplySnapshot(tenant.id, tenant.id, snapshot.id),
@@ -3317,7 +3319,7 @@ function RestoreSnapshotModal({
   });
 
   const applyMut = useMutation({
-    mutationFn: (wipeMode: boolean) => applySnapshot(tenant.id, tenant.id, snapshot.id, wipeMode),
+    mutationFn: (wipeMode: boolean) => applySnapshot(tenant.id, tenant.id, snapshot.id, wipeMode, false, skipIpv6),
     onSuccess: (data) => { setApplyJobId(data.job_id); setMutErr(null); },
     onError: (e: Error) => setMutErr(e.message),
   });
@@ -3337,6 +3339,8 @@ function RestoreSnapshotModal({
   } = useJobStream<ApplySnapshotResult>(applyJobId);
 
   const preview = previewJobStatus === "done" ? previewResult : null;
+  const skipIpv6 = !!preview?.ipv6_prerequisite && skipIpv6JobId === previewJobId;
+  const ipv6Blocked = !!preview?.ipv6_prerequisite && !skipIpv6;
   const isPreviewRunning = previewMut.isPending || previewJobStatus === "running";
   const isApplyRunning = applyMut.isPending || applyJobStatus === "running";
   const applyDone = applyJobStatus === "done";
@@ -3501,6 +3505,14 @@ function RestoreSnapshotModal({
                 </div>
               )}
 
+              {preview.ipv6_prerequisite && !isApplyRunning && (
+                <Ipv6PrerequisiteNotice
+                  prerequisite={preview.ipv6_prerequisite}
+                  skip={skipIpv6}
+                  onSkipChange={(skip) => setSkipIpv6JobId(skip ? previewJobId : null)}
+                />
+              )}
+
               {/* Apply buttons */}
               {!isApplyRunning && (preview.creates > 0 || preview.updates > 0 || preview.deletes > 0) && (
                 <div className="space-y-2">
@@ -3508,14 +3520,16 @@ function RestoreSnapshotModal({
                   <div className="flex gap-2 flex-wrap">
                     <button
                       onClick={() => applyMut.mutate(false)}
-                      className="px-4 py-1.5 text-sm rounded-md bg-zs-500 hover:bg-zs-600 text-white"
+                      disabled={ipv6Blocked}
+                      className="px-4 py-1.5 text-sm rounded-md bg-zs-500 hover:bg-zs-600 text-white disabled:opacity-50 disabled:cursor-not-allowed"
                       title="Applies creates and updates only. Resources not in the snapshot are left untouched."
                     >
                       Delta Push
                     </button>
                     <button
                       onClick={() => applyMut.mutate(true)}
-                      className="px-4 py-1.5 text-sm rounded-md bg-red-600 hover:bg-red-700 text-white"
+                      disabled={ipv6Blocked}
+                      className="px-4 py-1.5 text-sm rounded-md bg-red-600 hover:bg-red-700 text-white disabled:opacity-50 disabled:cursor-not-allowed"
                       title="Delete all existing resources first, then push the full snapshot."
                     >
                       Wipe &amp; Push
@@ -5837,6 +5851,33 @@ function computeLicenseDiff(src: unknown, tgt: unknown): LicenseDiff | null {
   return { onlyInSource: [], onlyInTarget: [] };
 }
 
+function Ipv6PrerequisiteNotice({
+  prerequisite,
+  skip,
+  onSkipChange,
+}: {
+  prerequisite: Ipv6Prerequisite;
+  skip: boolean;
+  onSkipChange: (skip: boolean) => void;
+}) {
+  return (
+    <div className="rounded-md border border-amber-300 bg-amber-50 p-3 space-y-2">
+      <p className="text-sm font-medium text-amber-800">IPv6 settings differ: manual step required</p>
+      <p className="text-xs text-amber-700">{prerequisite.message}.</p>
+      <p className="text-xs text-amber-700">After changing the setting, run the preview again.</p>
+      <label className="flex items-center gap-2 text-xs text-amber-800 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={skip}
+          onChange={(e) => onSkipChange(e.target.checked)}
+          className="rounded border-gray-300 text-zs-500 focus:ring-zs-500"
+        />
+        Skip IPv6 rules and continue
+      </label>
+    </div>
+  );
+}
+
 function LicenseWarning({ diff }: { diff: LicenseDiff }) {
   const hasDetail = diff.onlyInSource.length > 0 || diff.onlyInTarget.length > 0;
   return (
@@ -6053,6 +6094,7 @@ function CloneConfigPanel({ tenant }: { tenant: Tenant }) {
   const [snapshotId, setSnapshotId] = useState<number | "">("");
   const [fullClone, setFullClone] = useState(false);
   const [mutErr, setMutErr] = useState<string | null>(null);
+  const [skipIpv6JobId, setSkipIpv6JobId] = useState<string | null>(null);
 
   // SSE job IDs
   const [previewJobId, setPreviewJobId] = useState<string | null>(null);
@@ -6082,7 +6124,7 @@ function CloneConfigPanel({ tenant }: { tenant: Tenant }) {
 
   const applyMut = useMutation({
     mutationFn: (wipeMode: boolean) =>
-      applySnapshot(tenant.id, sourceTenantId as number, snapshotId as number, wipeMode, fullClone),
+      applySnapshot(tenant.id, sourceTenantId as number, snapshotId as number, wipeMode, fullClone, skipIpv6),
     onSuccess: (data) => { setApplyJobId(data.job_id); setMutErr(null); },
     onError: (e: Error) => setMutErr(e.message),
   });
@@ -6102,6 +6144,8 @@ function CloneConfigPanel({ tenant }: { tenant: Tenant }) {
   } = useJobStream<ApplySnapshotResult>(applyJobId);
 
   const preview = previewJobStatus === "done" ? previewResult : null;
+  const skipIpv6 = !!preview?.ipv6_prerequisite && skipIpv6JobId === previewJobId;
+  const ipv6Blocked = !!preview?.ipv6_prerequisite && !skipIpv6;
   const isPreviewRunning = previewMut.isPending || previewJobStatus === "running";
   const isApplyRunning = applyMut.isPending || applyJobStatus === "running";
   const applyDone = applyJobStatus === "done";
@@ -6427,20 +6471,30 @@ function CloneConfigPanel({ tenant }: { tenant: Tenant }) {
 
           {licenseDiff && <LicenseWarning diff={licenseDiff} />}
 
+          {preview.ipv6_prerequisite && !isApplyRunning && (
+            <Ipv6PrerequisiteNotice
+              prerequisite={preview.ipv6_prerequisite}
+              skip={skipIpv6}
+              onSkipChange={(skip) => setSkipIpv6JobId(skip ? previewJobId : null)}
+            />
+          )}
+
           {!isApplyRunning && (preview.creates > 0 || preview.updates > 0 || preview.deletes > 0) && (
             <div className="space-y-2">
               <p className="text-xs text-gray-500">Choose how to apply:</p>
               <div className="flex gap-2 flex-wrap">
                 <button
                   onClick={() => applyMut.mutate(false)}
-                  className="px-4 py-1.5 text-sm rounded-md bg-zs-500 hover:bg-zs-600 text-white"
+                  disabled={ipv6Blocked}
+                  className="px-4 py-1.5 text-sm rounded-md bg-zs-500 hover:bg-zs-600 text-white disabled:opacity-50 disabled:cursor-not-allowed"
                   title="Non-destructive: applies creates and updates only. Existing resources not in the snapshot are left untouched."
                 >
                   Delta Push
                 </button>
                 <button
                   onClick={() => applyMut.mutate(true)}
-                  className="px-4 py-1.5 text-sm rounded-md bg-red-600 hover:bg-red-700 text-white"
+                  disabled={ipv6Blocked}
+                  className="px-4 py-1.5 text-sm rounded-md bg-red-600 hover:bg-red-700 text-white disabled:opacity-50 disabled:cursor-not-allowed"
                   title="Delete all existing resources first, then push the full snapshot. More thorough but destructive."
                 >
                   Wipe &amp; Push

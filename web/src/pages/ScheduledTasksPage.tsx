@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { fetchTenants } from "../api/tenants";
 import {
@@ -132,6 +132,86 @@ function RunStatusBadge({ status }: { status: string | null }) {
   );
 }
 
+// Stays open while boxes are ticked, so several targets take one visit.
+function TenantMultiSelect({
+  tenants,
+  sourceTenantId,
+  selectedIds,
+  onToggle,
+}: {
+  tenants: { id: number; name: string }[];
+  sourceTenantId: number | "";
+  selectedIds: number[];
+  onToggle: (id: number) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div ref={ref}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="w-full flex items-center justify-between border border-gray-300 rounded-md px-3 py-2 text-sm text-left focus:outline-none focus:ring-2 focus:ring-zs-500"
+      >
+        <span>
+          {selectedIds.length === 0
+            ? "Select target tenants..."
+            : `${selectedIds.length} selected`}
+        </span>
+        <span className="text-gray-400 text-xs">{open ? "\u25B2" : "\u25BC"}</span>
+      </button>
+      {open && (
+        <div className="mt-1 max-h-48 overflow-y-auto border border-gray-300 rounded-md py-1">
+          {tenants.map((t) => {
+            const isSource = t.id === sourceTenantId;
+            const checked = selectedIds.includes(t.id);
+            // A selected tenant that later became the source can still be unticked.
+            const disabled = isSource && !checked;
+            return (
+              <label
+                key={t.id}
+                className={`flex items-center gap-2 px-3 py-1.5 text-sm ${
+                  disabled ? "text-gray-400" : "cursor-pointer hover:bg-gray-50"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  disabled={disabled}
+                  onChange={() => onToggle(t.id)}
+                  className="text-zs-500"
+                />
+                <span>
+                  {t.name}
+                  {isSource ? " (same as source)" : ""}
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // TaskFormModal
 // ---------------------------------------------------------------------------
@@ -172,7 +252,6 @@ function TaskFormModal({ mode, initial, onClose, onSaved }: TaskFormModalProps) 
   const [selectedTargetIds, setSelectedTargetIds] = useState<number[]>(
     initial?.target_tenant_ids ?? []
   );
-  const [fanoutSelectValue, setFanoutSelectValue] = useState<string>("");
 
   const [selectedGroups, setSelectedGroups] = useState<string[]>(
     initial?.resource_groups ?? []
@@ -181,6 +260,7 @@ function TaskFormModal({ mode, initial, onClose, onSaved }: TaskFormModalProps) 
   const [intervalValue, setIntervalValue] = useState("4h");
   const [cronValue, setCronValue] = useState(initial?.cron_expression ?? "0 */4 * * *");
   const [syncDeletes, setSyncDeletes] = useState(initial?.sync_deletes ?? false);
+  const [skipIpv6Rules, setSkipIpv6Rules] = useState(initial?.skip_ipv6_rules ?? false);
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
   const [ownerEmail, setOwnerEmail] = useState(initial?.owner_email ?? "");
   const [syncMode, setSyncMode] = useState<"resource_type" | "label">(
@@ -250,7 +330,6 @@ function TaskFormModal({ mode, initial, onClose, onSaved }: TaskFormModalProps) 
     setSelectedTargetIds((prev) =>
       prev.includes(tenantId) ? prev : [...prev, tenantId]
     );
-    setFanoutSelectValue("");
   }
 
   function removeFanoutTarget(tenantId: number) {
@@ -327,6 +406,7 @@ function TaskFormModal({ mode, initial, onClose, onSaved }: TaskFormModalProps) 
       }
       data.resource_groups = syncMode === "resource_type" ? selectedGroups : [];
       data.sync_deletes = syncDeletes;
+      data.skip_ipv6_rules = skipIpv6Rules;
       data.sync_mode = syncMode;
       data.label_name = syncMode === "label" ? labelName.trim() : null;
       data.label_resource_types =
@@ -490,26 +570,14 @@ function TaskFormModal({ mode, initial, onClose, onSaved }: TaskFormModalProps) 
               {targetMode === "fanout" && (
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Target Tenants</label>
-                  <select
-                    value={fanoutSelectValue}
-                    onChange={(e) => {
-                      if (e.target.value) addFanoutTarget(Number(e.target.value));
-                    }}
-                    className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-zs-500"
-                  >
-                    <option value="">Add target tenant...</option>
-                    {(tenants ?? [])
-                      .filter((t) => t.id !== sourceTenantId)
-                      .map((t) => (
-                        <option
-                          key={t.id}
-                          value={t.id}
-                          disabled={selectedTargetIds.includes(t.id)}
-                        >
-                          {t.name}
-                        </option>
-                      ))}
-                  </select>
+                  <TenantMultiSelect
+                    tenants={tenants ?? []}
+                    sourceTenantId={sourceTenantId}
+                    selectedIds={selectedTargetIds}
+                    onToggle={(id) =>
+                      selectedTargetIds.includes(id) ? removeFanoutTarget(id) : addFanoutTarget(id)
+                    }
+                  />
                   {selectedTargetIds.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-2">
                       {selectedTargetIds.map((id) => (
@@ -751,6 +819,29 @@ function TaskFormModal({ mode, initial, onClose, onSaved }: TaskFormModalProps) 
             </div>
           )}
 
+          {/* IPv6 prerequisite — label syncs never carry the predefined rules */}
+          {taskType === "sync" && syncMode === "resource_type" && (
+            <div>
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={skipIpv6Rules}
+                  onChange={(e) => setSkipIpv6Rules(e.target.checked)}
+                  className="mt-0.5 rounded border-gray-300 text-zs-500 focus:ring-zs-500"
+                />
+                <div>
+                  <span className="text-sm font-medium text-gray-700">
+                    Skip IPv6 rules if the tenants' IPv6 settings differ
+                  </span>
+                  <p className="text-xs text-amber-600 mt-0.5">
+                    Unchecked, a firewall sync fails until IPv6 is enabled or disabled in the
+                    destination ZIA admin portal to match the source.
+                  </p>
+                </div>
+              </label>
+            </div>
+          )}
+
           {/* Enabled */}
           <div>
             <label className="flex items-center gap-2 text-sm cursor-pointer">
@@ -811,6 +902,53 @@ interface RunDetailPanelProps {
   onClose: () => void;
 }
 
+const isNote = (message: string) => message.startsWith("INFO:");
+
+function RunEntries({
+  title,
+  column,
+  textClass,
+  entries,
+}: {
+  title: string;
+  column: string;
+  textClass: string;
+  entries: { resource_type: string; resource_name: string; operation: string; error: string }[];
+}) {
+  if (entries.length === 0) return null;
+  return (
+    <div className="mt-4">
+      <h3 className="text-sm font-semibold text-gray-700 mb-2">{title}</h3>
+      <div className="overflow-hidden shadow ring-1 ring-black ring-opacity-5 rounded-lg">
+        <table className="min-w-full divide-y divide-gray-300 text-xs">
+          <thead className="bg-gray-50">
+            <tr>
+              {["Resource Type", "Resource Name", "Operation", column].map((h) => (
+                <th
+                  key={h}
+                  className="py-2 px-3 text-left font-medium text-gray-500 uppercase tracking-wide"
+                >
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-200 bg-white">
+            {entries.map((e, i) => (
+              <tr key={i}>
+                <td className="py-2 px-3 font-mono text-gray-700">{e.resource_type}</td>
+                <td className="py-2 px-3 text-gray-700">{e.resource_name}</td>
+                <td className="py-2 px-3 text-gray-600">{e.operation}</td>
+                <td className={`py-2 px-3 break-words ${textClass}`}>{e.error}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 function RunDetailPanel({ taskId, runId, tenantNameById, onClose }: RunDetailPanelProps) {
   const { data, isLoading, error } = useQuery({
     queryKey: ["scheduled-task-run-detail", taskId, runId],
@@ -860,41 +998,24 @@ function RunDetailPanel({ taskId, runId, tenantNameById, onClose }: RunDetailPan
                 </div>
                 <div>
                   <p className="text-gray-500">Errors</p>
-                  <p className="font-medium text-red-600">{data.error_count}</p>
+                  <p className={`font-medium ${data.error_count > 0 ? "text-red-600" : "text-gray-900"}`}>{data.error_count}</p>
                 </div>
               </div>
 
-              {data.errors && data.errors.length > 0 && (
-                <div className="mt-4">
-                  <h3 className="text-sm font-semibold text-gray-700 mb-2">Error Details</h3>
-                  <div className="overflow-hidden shadow ring-1 ring-black ring-opacity-5 rounded-lg">
-                    <table className="min-w-full divide-y divide-gray-300 text-xs">
-                      <thead className="bg-gray-50">
-                        <tr>
-                          {["Resource Type", "Resource Name", "Operation", "Error"].map((h) => (
-                            <th
-                              key={h}
-                              className="py-2 px-3 text-left font-medium text-gray-500 uppercase tracking-wide"
-                            >
-                              {h}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-gray-200 bg-white">
-                        {data.errors.map((e, i) => (
-                          <tr key={i}>
-                            <td className="py-2 px-3 font-mono text-gray-700">{e.resource_type}</td>
-                            <td className="py-2 px-3 text-gray-700">{e.resource_name}</td>
-                            <td className="py-2 px-3 text-gray-600">{e.operation}</td>
-                            <td className="py-2 px-3 text-red-600 break-words">{e.error}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
+              <RunEntries
+                title="Error Details"
+                column="Error"
+                textClass="text-red-600"
+                entries={(data.errors ?? []).filter((e) => !isNote(e.error))}
+              />
+              <RunEntries
+                title="Notes"
+                column="Note"
+                textClass="text-gray-600"
+                entries={(data.errors ?? [])
+                  .filter((e) => isNote(e.error))
+                  .map((e) => ({ ...e, error: e.error.replace(/^INFO:\s*/, "") }))}
+              />
             </>
           )}
         </div>
@@ -1300,6 +1421,13 @@ function MonitoringTab({ initialTaskId }: MonitoringTabProps) {
               >
                 {run.error_count} {run.error_count === 1 ? "error" : "errors"}
               </button>
+            ) : run.note_count > 0 ? (
+              <button
+                onClick={() => setDetailRun({ taskId: selectedTaskId!, runId: run.id })}
+                className="text-gray-500 hover:text-gray-700 hover:underline text-sm"
+              >
+                {run.note_count} {run.note_count === 1 ? "note" : "notes"}
+              </button>
             ) : (
               <span className="text-gray-400 text-sm">None</span>
             )}
@@ -1329,6 +1457,13 @@ function MonitoringTab({ initialTaskId }: MonitoringTabProps) {
                     className="text-red-600 hover:text-red-800 hover:underline text-xs font-medium"
                   >
                     {child.error_count} {child.error_count === 1 ? "error" : "errors"}
+                  </button>
+                ) : child.note_count > 0 ? (
+                  <button
+                    onClick={() => setDetailRun({ taskId: selectedTaskId!, runId: child.id })}
+                    className="text-gray-500 hover:text-gray-700 hover:underline text-xs"
+                  >
+                    {child.note_count} {child.note_count === 1 ? "note" : "notes"}
                   </button>
                 ) : (
                   <span className="text-gray-400 text-xs">None</span>

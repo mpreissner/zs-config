@@ -39,13 +39,25 @@ import re
 import secrets
 import string
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from services.zia_extra_resources import IMPORT_ONLY_TYPES
 from services.zia_import_service import (
     SETTINGS_METADATA_FIELDS,
     SETTINGS_SINGLETONS,
+)
+from services.zia_rule_order import (
+    DEFAULT_RULE_TYPES,
+    RULE_PATHS,
+    default_rule_changes,
+    describe_changes,
+    enforce_order,
+    ipv6_enabled,
+    is_default_rule,
+    is_ipv6_predefined_rule,
+    missing_predefined_message,
+    update_default_rule,
 )
 
 # ---------------------------------------------------------------------------
@@ -505,6 +517,8 @@ class DryRunResult:
     to_delete: List[PushRecord]
     # ID remap populated during classification (preserved for push_classified)
     id_remap: Dict[str, str]
+    # {rtype: [(name, order)]} from the baseline, for the final positioning pass
+    source_order: Dict[str, List[Tuple[str, int]]] = field(default_factory=dict)
 
     @property
     def create_count(self) -> int:
@@ -796,6 +810,24 @@ class ZIAPushService:
                         continue
 
                     existing_entry = self._find_existing(existing_for_type, source_id, name)
+                    if rtype in DEFAULT_RULE_TYPES and is_default_rule(raw_config):
+                        changes = existing_entry and default_rule_changes(
+                            raw_config, existing_entry["raw_config"]
+                        )
+                        if changes:
+                            pending.setdefault(rtype, []).append(
+                                dict(
+                                    entry,
+                                    __action="update",
+                                    __target_id=existing_entry["id"],
+                                    __display_name=display_name,
+                                    __managed=True,
+                                    __default_changes=describe_changes(changes),
+                                )
+                            )
+                        else:
+                            skipped.append(PushRecord(rtype, display_name, "skipped"))
+                        continue
                     if existing_entry:
                         target_id = existing_entry["id"]
                         if source_id:
@@ -867,6 +899,11 @@ class ZIAPushService:
                     # settings push provisions it.  Disabled/absent rules are left as
                     # skipped — toggle=OFF / rule-absent is equivalent behaviour to
                     # toggle=OFF / rule-disabled; the settings push handles both.
+                    if is_ipv6_predefined_rule(raw_config) and not ipv6_enabled(self._tenant_id):
+                        rec = PushRecord(rtype, display_name, "skipped:ipv6_disabled")
+                        rec.warnings.append(missing_predefined_message(raw_config, False))
+                        skipped.append(rec)
+                        continue
                     if rtype in _ONE_CLICK_RULE_TYPES and raw_config.get("state") == "ENABLED":
                         pending.setdefault(rtype, []).append(
                             dict(
@@ -1096,7 +1133,19 @@ class ZIAPushService:
                 entry["__set_order"] = True
             pending[rtype] = creates + updates
 
+        source_order: Dict[str, List[Tuple[str, int]]] = {}
+        for rtype in RULE_PATHS:
+            positions = [
+                (e["name"], (e.get("raw_config") or {}).get("order"))
+                for e in resources.get(rtype) or []
+                if e.get("name") and not is_default_rule(e.get("raw_config") or {})
+            ]
+            positions = [(n, o) for n, o in positions if isinstance(o, int) and o > 0]
+            if positions:
+                source_order[rtype] = positions
+
         return DryRunResult(
+            source_order=source_order,
             skipped=skipped,
             pending=pending,
             to_delete=to_delete,
@@ -1118,7 +1167,30 @@ class ZIAPushService:
             A new DryRunResult.  An ideal post-push result has zero pending
             creates/updates and zero to_delete entries.
         """
-        return self.classify_baseline(baseline, import_progress_callback=import_progress_callback)
+        result = self.classify_baseline(
+            baseline, import_progress_callback=import_progress_callback
+        )
+        existing = self._load_existing_from_db()
+
+        def order_only(rtype: str, entry: dict) -> bool:
+            if rtype not in RULE_PATHS or entry.get("__managed"):
+                return False
+            if entry.get("__action") != "update":
+                return False
+            current = (existing.get(rtype) or {}).get(str(entry.get("__target_id")))
+            if not current:
+                return False
+            raw = dict(entry.get("raw_config") or {})
+            raw["order"] = current["raw_config"].get("order")
+            return self._configs_match(rtype, raw, current["raw_config"])
+
+        # classify_baseline rewrites raw_config["order"] while planning, so this
+        # compares everything except position.
+        for rtype, entries in list(result.pending.items()):
+            result.pending[rtype] = [e for e in entries if not order_only(rtype, e)]
+            if not result.pending[rtype]:
+                del result.pending[rtype]
+        return result
 
     def push_classified(
         self,
@@ -1169,6 +1241,7 @@ class ZIAPushService:
                     user_pending.setdefault(rtype, []).append(entry)
 
         all_records: List[PushRecord] = []
+        pass_num = 1
 
         try:
             # Pass 1a — settings singletons (provisions one-click rules on the target)
@@ -1245,7 +1318,6 @@ class ZIAPushService:
 
             # Pass 2+ — user-defined resources with multi-pass retry
             pending = user_pending
-            pass_num = 1
             while pending:
                 pass_num += 1
                 prev_count = sum(len(v) for v in pending.values())
@@ -1272,6 +1344,20 @@ class ZIAPushService:
 
         except _PushCancelled as exc:
             raise _PushCancelled(all_records + exc.pushed_records)
+
+        # Final pass: position every rule, predefined ones included, and verify live.
+        for rtype, positions in dry_run.source_order.items():
+            moved, problems = enforce_order(self._client, rtype, positions, stop_fn)
+            records = [
+                PushRecord(rtype, n, "updated", [f"moved to position {pos}"]) for n, pos in moved
+            ] + [PushRecord(rtype, n, f"failed:{msg}") for n, msg in problems]
+            for rec in records:
+                all_records.append(rec)
+                if progress_callback:
+                    progress_callback(pass_num, rtype, rec)
+
+        if dry_run.source_order and stop_fn and stop_fn():
+            raise _PushCancelled(all_records)
 
         return all_records
 
@@ -1321,7 +1407,13 @@ class ZIAPushService:
                 rb = self._rollback_delete(rtype, rec.name, rec.zia_id)
             elif rec.is_updated:
                 state = (pre_push.get(rtype) or {}).get(rec.zia_id)
-                if state:
+                if state and is_default_rule(state["raw_config"]) and rtype in DEFAULT_RULE_TYPES:
+                    try:
+                        update_default_rule(self._client, rtype, rec.zia_id, state["raw_config"])
+                        rb = PushRecord(rtype, rec.name, "rollback_restored", zia_id=rec.zia_id)
+                    except Exception as exc:
+                        rb = PushRecord(rtype, rec.name, f"rollback_failed:{str(exc)[:150]}")
+                elif state:
                     rb = self._rollback_update(rtype, rec.name, rec.zia_id, state["raw_config"])
                 else:
                     rb = PushRecord(
@@ -2010,6 +2102,19 @@ class ZIAPushService:
         action = entry.get("__action", "create")
         target_id = entry.get("__target_id")
 
+        if entry.get("__default_changes"):
+            try:
+                update_default_rule(self._client, resource_type, target_id, raw_config)
+            except Exception as exc:
+                return self._classify_error(resource_type, name, exc)
+            return PushRecord(
+                resource_type,
+                name,
+                "updated",
+                [f"default rule changed: {entry['__default_changes']}"],
+                zia_id=str(target_id),
+            )
+
         if resource_type == "cloud_app_control_rule":
             return self._push_cloud_app_rule(name, source_id, raw_config, action, target_id)
 
@@ -2209,13 +2314,13 @@ class ZIAPushService:
             }
             update_payload = payload
             if resource_type in _ORDERED_RULE_TYPES and not entry.get("__managed"):
-                if entry.get("__set_order"):
+                if entry.get("__set_order") and resource_type not in RULE_PATHS:
                     # Order was explicitly set by the ordering mechanism (creates-first
                     # stacking or ascending update sequence) — honor it in the payload.
                     pass  # update_payload already has the correct order from raw_config
                 else:
-                    # Legacy delta path: preserve the target's existing order to avoid
-                    # ordering constraint failures when other rules are in the way.
+                    # Preserve the target's existing order to avoid ordering constraint
+                    # failures; push_classified positions rules once all writes land.
                     target_order = entry.get("__target_order")
                     if target_order is not None:
                         update_payload = dict(payload, order=target_order)

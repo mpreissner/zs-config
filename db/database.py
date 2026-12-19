@@ -403,6 +403,7 @@ def _migrate(engine) -> None:
         # on upgrade. Safe to re-run: after the first pass every legacy row is
         # already 'org', and every row created since has a non-NULL owner.
         "UPDATE zia_templates SET visibility = 'org' WHERE owner_user_id IS NULL",
+        "ALTER TABLE scheduled_tasks ADD COLUMN skip_ipv6_rules BOOLEAN NOT NULL DEFAULT 0",
     ]
     for stmt in migrations:
         with engine.connect() as conn:
@@ -468,6 +469,7 @@ def _migrate_scheduled_tasks_target_nullable(engine) -> None:
                         task_type VARCHAR(16) NOT NULL DEFAULT 'sync',
                         target_tenant_ids JSON,
                         import_products JSON,
+                        skip_ipv6_rules BOOLEAN NOT NULL DEFAULT 0,
                         PRIMARY KEY (id),
                         UNIQUE (name),
                         FOREIGN KEY(source_tenant_id) REFERENCES tenant_configs (id),
@@ -481,13 +483,15 @@ def _migrate_scheduled_tasks_target_nullable(engine) -> None:
                         id, name, source_tenant_id, target_tenant_id, resource_groups,
                         cron_expression, sync_deletes, enabled, owner_email,
                         created_at, updated_at, sync_mode, label_name,
-                        label_resource_types, task_type, target_tenant_ids, import_products
+                        label_resource_types, task_type, target_tenant_ids, import_products,
+                        skip_ipv6_rules
                     )
                     SELECT
                         id, name, source_tenant_id, target_tenant_id, resource_groups,
                         cron_expression, sync_deletes, enabled, owner_email,
                         created_at, updated_at, sync_mode, label_name,
-                        label_resource_types, task_type, target_tenant_ids, import_products
+                        label_resource_types, task_type, target_tenant_ids, import_products,
+                        skip_ipv6_rules
                     FROM scheduled_tasks
                 """)
                 )

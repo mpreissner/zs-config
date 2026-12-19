@@ -705,6 +705,30 @@ class ApplySnapshotRequest(BaseModel):
     snapshot_id: int
     wipe_mode: bool = False
     full_clone: bool = False
+    activate: bool = True
+    skip_ipv6_rules: bool = False
+
+
+def _ipv6_prerequisite(client, source_tenant_id: int, snap_resources: dict) -> Optional[dict]:
+    """Describe an IPv6 setting mismatch that affects this snapshot's rules, else None."""
+    from services.zia_rule_order import (
+        IPV6_RULE_TYPES,
+        ipv6_enabled,
+        ipv6_mismatch_message,
+        live_ipv6_enabled,
+    )
+
+    if not any(snap_resources.get(rtype) for rtype in IPV6_RULE_TYPES):
+        return None
+    entries = snap_resources.get("ipv6_settings") or []
+    cfg = (entries[0].get("raw_config") or {}) if entries else {}
+    value = cfg.get("ipV6Enabled", cfg.get("ip_v6_enabled"))
+    source = bool(value) if value is not None else ipv6_enabled(source_tenant_id)
+    destination = live_ipv6_enabled(client)
+    message = ipv6_mismatch_message(source, destination)
+    if not message:
+        return None
+    return {"source_enabled": source, "destination_enabled": destination, "message": message}
 
 
 @router.post("/{tenant_id}/snapshots/preview", status_code=202)
@@ -785,6 +809,9 @@ def preview_apply_snapshot(
                     "skips": dry_run.skip_count,
                     "deletes": len(delete_candidates),
                     "items": items,
+                    "ipv6_prerequisite": _ipv6_prerequisite(
+                        client, req.source_tenant_id, snap_resources
+                    ),
                 },
             )
         except Exception as exc:
@@ -827,6 +854,10 @@ def apply_snapshot(
         source_client, _ = _get_import_client(req.source_tenant_id)
 
     client, tenant_name = _get_import_client(tenant_id)
+    if not req.skip_ipv6_rules:
+        prerequisite = _ipv6_prerequisite(client, req.source_tenant_id, snap_resources)
+        if prerequisite:
+            raise HTTPException(status_code=409, detail=prerequisite["message"])
     job_id = store.create(owner_id=user.user_id, tenant_ids=[tenant_id])
 
     def run():
@@ -1008,12 +1039,28 @@ def apply_snapshot(
                         dry_run, progress_callback=on_push_progress, stop_fn=stop_fn
                     )
 
-                # Re-import target tenant so DB reflects the pushed state.
-                from services.zia_import_service import ZIAImportService
+                activated = False
+                activation_error = None
+                if req.activate and (wiped or any(r.is_created or r.is_updated for r in push_records)):
+                    try:
+                        client.activate()
+                        activated = True
+                    except Exception as exc:
+                        activation_error = str(exc)
 
-                ZIAImportService(client, tenant_id=tenant_id).run(
-                    progress_callback=on_import_progress
-                )
+                # Verify against live state; this also re-imports the target so the
+                # DB reflects what was pushed.
+                discrepancies = []
+                try:
+                    check = service.verify_push(
+                        baseline, import_progress_callback=on_import_progress
+                    )
+                    v_creates, v_updates, _ = check.changes_by_action()
+                    discrepancies = [(rt, n, "not created") for rt, n in v_creates] + [
+                        (rt, n, "does not match the source") for rt, n in v_updates
+                    ]
+                except Exception as exc:
+                    discrepancies = [("system", "verify", f"verification failed: {exc}")]
             except _PushCancelled as exc:
                 rollback_records = service.rollback_pushed(exc.pushed_records, on_rollback_progress)
                 rolled_back = sum(
@@ -1048,7 +1095,23 @@ def apply_snapshot(
             ]
             failed_items = wipe_failed_items + push_failed_items
             total_failed = len(failed_items)
-            status = "SUCCESS" if total_failed == 0 else "PARTIAL"
+            warnings += [
+                {"resource_type": rt, "name": n, "warnings": [f"Verify: {msg}"]}
+                for rt, n, msg in discrepancies
+            ]
+            if activation_error:
+                warnings.append(
+                    {
+                        "resource_type": "activation",
+                        "name": "activation",
+                        "warnings": [f"Activation failed, changes are pending: {activation_error}"],
+                    }
+                )
+            status = (
+                "SUCCESS"
+                if not (total_failed or discrepancies or activation_error)
+                else "PARTIAL"
+            )
 
             _mode = (
                 "full_clone_wipe"
@@ -1081,12 +1144,30 @@ def apply_snapshot(
                         timestamp=datetime.utcnow(),
                     )
                 ]
+                + (
+                    [
+                        dict(
+                            tenant_id=tenant_id,
+                            product="ZIA",
+                            operation="activate_zia",
+                            action="UPDATE",
+                            status="SUCCESS" if activated else "FAILURE",
+                            resource_type="tenant",
+                            resource_name=tenant_name,
+                            error_message=activation_error,
+                            timestamp=datetime.utcnow(),
+                        )
+                    ]
+                    if activated or activation_error
+                    else []
+                )
             )
 
             store.complete(
                 job_id,
                 {
                     "status": status,
+                    "activated": activated,
                     "snapshot_name": snap_name,
                     "mode": _mode,
                     "wiped": wiped,
