@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { fetchTenants } from "../api/tenants";
 import {
@@ -132,6 +132,86 @@ function RunStatusBadge({ status }: { status: string | null }) {
   );
 }
 
+// Stays open while boxes are ticked, so several targets take one visit.
+function TenantMultiSelect({
+  tenants,
+  sourceTenantId,
+  selectedIds,
+  onToggle,
+}: {
+  tenants: { id: number; name: string }[];
+  sourceTenantId: number | "";
+  selectedIds: number[];
+  onToggle: (id: number) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div ref={ref}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="w-full flex items-center justify-between border border-gray-300 rounded-md px-3 py-2 text-sm text-left focus:outline-none focus:ring-2 focus:ring-zs-500"
+      >
+        <span>
+          {selectedIds.length === 0
+            ? "Select target tenants..."
+            : `${selectedIds.length} selected`}
+        </span>
+        <span className="text-gray-400 text-xs">{open ? "\u25B2" : "\u25BC"}</span>
+      </button>
+      {open && (
+        <div className="mt-1 max-h-48 overflow-y-auto border border-gray-300 rounded-md py-1">
+          {tenants.map((t) => {
+            const isSource = t.id === sourceTenantId;
+            const checked = selectedIds.includes(t.id);
+            // A selected tenant that later became the source can still be unticked.
+            const disabled = isSource && !checked;
+            return (
+              <label
+                key={t.id}
+                className={`flex items-center gap-2 px-3 py-1.5 text-sm ${
+                  disabled ? "text-gray-400" : "cursor-pointer hover:bg-gray-50"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  disabled={disabled}
+                  onChange={() => onToggle(t.id)}
+                  className="text-zs-500"
+                />
+                <span>
+                  {t.name}
+                  {isSource ? " (same as source)" : ""}
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // TaskFormModal
 // ---------------------------------------------------------------------------
@@ -172,7 +252,6 @@ function TaskFormModal({ mode, initial, onClose, onSaved }: TaskFormModalProps) 
   const [selectedTargetIds, setSelectedTargetIds] = useState<number[]>(
     initial?.target_tenant_ids ?? []
   );
-  const [fanoutSelectValue, setFanoutSelectValue] = useState<string>("");
 
   const [selectedGroups, setSelectedGroups] = useState<string[]>(
     initial?.resource_groups ?? []
@@ -251,7 +330,6 @@ function TaskFormModal({ mode, initial, onClose, onSaved }: TaskFormModalProps) 
     setSelectedTargetIds((prev) =>
       prev.includes(tenantId) ? prev : [...prev, tenantId]
     );
-    setFanoutSelectValue("");
   }
 
   function removeFanoutTarget(tenantId: number) {
@@ -492,26 +570,14 @@ function TaskFormModal({ mode, initial, onClose, onSaved }: TaskFormModalProps) 
               {targetMode === "fanout" && (
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Target Tenants</label>
-                  <select
-                    value={fanoutSelectValue}
-                    onChange={(e) => {
-                      if (e.target.value) addFanoutTarget(Number(e.target.value));
-                    }}
-                    className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-zs-500"
-                  >
-                    <option value="">Add target tenant...</option>
-                    {(tenants ?? [])
-                      .filter((t) => t.id !== sourceTenantId)
-                      .map((t) => (
-                        <option
-                          key={t.id}
-                          value={t.id}
-                          disabled={selectedTargetIds.includes(t.id)}
-                        >
-                          {t.name}
-                        </option>
-                      ))}
-                  </select>
+                  <TenantMultiSelect
+                    tenants={tenants ?? []}
+                    sourceTenantId={sourceTenantId}
+                    selectedIds={selectedTargetIds}
+                    onToggle={(id) =>
+                      selectedTargetIds.includes(id) ? removeFanoutTarget(id) : addFanoutTarget(id)
+                    }
+                  />
                   {selectedTargetIds.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-2">
                       {selectedTargetIds.map((id) => (
