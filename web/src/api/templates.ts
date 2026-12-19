@@ -121,6 +121,8 @@ export interface TemplateUpdateRequest {
 export interface TemplateApplyRequest {
   template_id: number;
   wipe_mode?: boolean;
+  activate?: boolean;
+  skip_ipv6_rules?: boolean;
 }
 
 export interface TemplateApplyResult {
@@ -133,6 +135,7 @@ export interface TemplateApplyResult {
   failed: number;
   failed_items: { resource_type: string; name: string; reason: string }[];
   warnings: { resource_type: string; name: string; warnings: string[] }[];
+  activated?: boolean;
   cancelled?: boolean;
 }
 
@@ -218,8 +221,13 @@ export const applyTemplate = (
   targetTenantId: number,
   templateId: number,
   wipeMode = false,
+  skipIpv6Rules = false,
 ): Promise<{ job_id: string }> =>
   apiFetch<{ job_id: string }>(`/api/v1/tenants/${targetTenantId}/templates/apply`, {
     method: "POST",
-    body: JSON.stringify({ template_id: templateId, wipe_mode: wipeMode }),
+    body: JSON.stringify({
+      template_id: templateId,
+      wipe_mode: wipeMode,
+      skip_ipv6_rules: skipIpv6Rules,
+    }),
   });

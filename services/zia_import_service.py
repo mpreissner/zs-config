@@ -179,8 +179,18 @@ def _strip_meta(obj):
     return obj
 
 
-def _hash(obj) -> str:
+# Per-type fields that change without the configuration changing.  totalHits is a
+# usage counter, so hashing it would report an update on every import.
+_VOLATILE_KEYS_BY_TYPE = {
+    "pac_file": frozenset({"totalHits", "lastModificationTime", "createTime"}),
+}
+
+
+def _hash(obj, resource_type: Optional[str] = None) -> str:
     """Return SHA-256 hex digest of a JSON-serialised object, metadata stripped."""
+    volatile = _VOLATILE_KEYS_BY_TYPE.get(resource_type)
+    if volatile and isinstance(obj, dict):
+        obj = {k: v for k, v in obj.items() if k not in volatile}
     raw = json.dumps(_strip_meta(obj), sort_keys=True, default=str)
     return hashlib.sha256(raw.encode()).hexdigest()
 
@@ -410,7 +420,7 @@ class ZIAImportService:
                 if not zia_id:
                     continue
 
-                new_hash = _hash(record)
+                new_hash = _hash(record, defn.resource_type)
                 name = record.get(defn.name_field) or ""
 
                 existing = (

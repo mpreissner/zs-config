@@ -10,7 +10,7 @@ from rich.panel import Panel
 
 import questionary
 
-from services.update_notify_service import DEPLOY_ONELINER, fetch_latest_version
+from services.update_check_service import DEPLOY_ONELINER, fetch_latest_version
 
 CHANGELOG_URL = "https://raw.githubusercontent.com/mpreissner/zs-config/main/CHANGELOG.md"
 REQUEST_TIMEOUT = 4  # version check (GitHub API)
