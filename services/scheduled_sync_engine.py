@@ -2201,13 +2201,13 @@ def _plan_rule_extras(
                 for tid in (source_tenant_id, target_tenant_id)
             }
             target_names = {name for _, name, _ in rows[target_tenant_id]}
-            target_default = next(
-                (r for r in rows[target_tenant_id] if is_default_rule(r[2])), None
-            )
+            # A type can hold several default rules (DNS has four), so match by name.
+            target_defaults = {r[1]: r for r in rows[target_tenant_id] if is_default_rule(r[2])}
             for _, name, raw in rows[source_tenant_id]:
                 if label_name is not None and not _has_label(raw, label_name):
                     continue
                 if is_default_rule(raw):
+                    target_default = target_defaults.get(name)
                     if rtype in DEFAULT_RULE_TYPES and target_default:
                         changes = default_rule_changes(raw, target_default[2])
                         if changes:
