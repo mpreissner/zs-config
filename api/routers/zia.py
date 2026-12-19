@@ -1103,7 +1103,7 @@ def restore_snapshot(
 
             push_records: List[Any] = []
             try:
-                if dry_run.create_count or dry_run.update_count:
+                if dry_run.create_count or dry_run.update_count or dry_run.source_order:
                     push_records = service.push_classified(
                         dry_run, progress_callback=push_progress("push"), stop_fn=stop_fn
                     )

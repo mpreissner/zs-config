@@ -705,6 +705,7 @@ class ApplySnapshotRequest(BaseModel):
     snapshot_id: int
     wipe_mode: bool = False
     full_clone: bool = False
+    activate: bool = True
 
 
 @router.post("/{tenant_id}/snapshots/preview", status_code=202)
@@ -1008,12 +1009,28 @@ def apply_snapshot(
                         dry_run, progress_callback=on_push_progress, stop_fn=stop_fn
                     )
 
-                # Re-import target tenant so DB reflects the pushed state.
-                from services.zia_import_service import ZIAImportService
+                activated = False
+                activation_error = None
+                if req.activate and (wiped or any(r.is_created or r.is_updated for r in push_records)):
+                    try:
+                        client.activate()
+                        activated = True
+                    except Exception as exc:
+                        activation_error = str(exc)
 
-                ZIAImportService(client, tenant_id=tenant_id).run(
-                    progress_callback=on_import_progress
-                )
+                # Verify against live state; this also re-imports the target so the
+                # DB reflects what was pushed.
+                discrepancies = []
+                try:
+                    check = service.verify_push(
+                        baseline, import_progress_callback=on_import_progress
+                    )
+                    v_creates, v_updates, _ = check.changes_by_action()
+                    discrepancies = [(rt, n, "not created") for rt, n in v_creates] + [
+                        (rt, n, "does not match the source") for rt, n in v_updates
+                    ]
+                except Exception as exc:
+                    discrepancies = [("system", "verify", f"verification failed: {exc}")]
             except _PushCancelled as exc:
                 rollback_records = service.rollback_pushed(exc.pushed_records, on_rollback_progress)
                 rolled_back = sum(
@@ -1048,7 +1065,23 @@ def apply_snapshot(
             ]
             failed_items = wipe_failed_items + push_failed_items
             total_failed = len(failed_items)
-            status = "SUCCESS" if total_failed == 0 else "PARTIAL"
+            warnings += [
+                {"resource_type": rt, "name": n, "warnings": [f"Verify: {msg}"]}
+                for rt, n, msg in discrepancies
+            ]
+            if activation_error:
+                warnings.append(
+                    {
+                        "resource_type": "activation",
+                        "name": "activation",
+                        "warnings": [f"Activation failed, changes are pending: {activation_error}"],
+                    }
+                )
+            status = (
+                "SUCCESS"
+                if not (total_failed or discrepancies or activation_error)
+                else "PARTIAL"
+            )
 
             _mode = (
                 "full_clone_wipe"
@@ -1081,12 +1114,30 @@ def apply_snapshot(
                         timestamp=datetime.utcnow(),
                     )
                 ]
+                + (
+                    [
+                        dict(
+                            tenant_id=tenant_id,
+                            product="ZIA",
+                            operation="activate_zia",
+                            action="UPDATE",
+                            status="SUCCESS" if activated else "FAILURE",
+                            resource_type="tenant",
+                            resource_name=tenant_name,
+                            error_message=activation_error,
+                            timestamp=datetime.utcnow(),
+                        )
+                    ]
+                    if activated or activation_error
+                    else []
+                )
             )
 
             store.complete(
                 job_id,
                 {
                     "status": status,
+                    "activated": activated,
                     "snapshot_name": snap_name,
                     "mode": _mode,
                     "wiped": wiped,
