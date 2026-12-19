@@ -112,6 +112,9 @@ PUSH_ORDER: List[str] = [
     "network_service",
     "url_category",
     "bandwidth_class",
+    # Hosted scripts; reference nothing.  Deliberately absent from WIPE_ORDER:
+    # clients point at a PAC file's URL, so a push never deletes one.
+    "pac_file",
     # Tier 2 — aggregate objects
     "network_svc_group",
     "network_app_group",
@@ -218,6 +221,10 @@ SKIP_TYPES: set = {
     "network_app",  # system-defined, read-only
     "cloud_app_policy",  # reference data, not policy
     "cloud_app_ssl_policy",
+    # No write path: push would only ever skip these, so a preview must not
+    # offer them as creates or updates.
+    "sub_cloud",
+    "org_info",
     # Full Clone-only types — pushed via _push_full_clone_entry, never via classify_baseline
     "static_ip",
     "vpn_credential",
@@ -294,6 +301,8 @@ READONLY_FIELDS: set = {
 
 # Resource types that can be deleted during wipe or baseline enforcement.
 _DELETE_METHODS: Dict[str, str] = {
+    # Rollback of a cancelled push only — see the delete pass in classify_baseline.
+    "pac_file": "delete_pac_file",
     "rule_label": "delete_rule_label",
     "time_interval": "delete_time_interval",
     "bandwidth_class": "delete_bandwidth_class",
@@ -581,6 +590,8 @@ class ZIAPushService:
         self._full_clone = full_clone
         self._id_remap: Dict[str, str] = {}  # source_id (str) → target_id (str)
         self._target_known_ids: Dict[str, set] = {}  # resource_type → set of zia_ids in target
+        # ZPA IP pool name → target ID, for firewall DNS rules.
+        self._zpa_ip_pool_ids: Dict[str, int] = {}
         # cloud_app_instance name → target instance_id, built lazily on first
         # resolve and reused for the rest of the push.
         self._instance_name_index: Optional[Dict[str, str]] = None
@@ -750,6 +761,13 @@ class ZIAPushService:
         #                   pushed normally and remap through that path.
         for rtype in ("device_group", "proxy_gateway"):
             self._register_name_remaps(rtype, baseline, existing)
+
+        # ZPA IP pools are not an imported type and their IDs are per tenant, so
+        # learn the target's IDs from the pools its own DNS rules reference.
+        for entry in (existing.get("firewall_dns_rule") or {}).values():
+            pool = entry.get("raw_config", {}).get("zpa_ip_group") or {}
+            if pool.get("name") and pool.get("id"):
+                self._zpa_ip_pool_ids[pool["name"].lower()] = pool["id"]
 
         # CBI profile map: profile name (lowercase) → profile dict.
         # Used to remap cbi_profile UUIDs on ISOLATE url_filtering_rules across tenants.
@@ -1048,7 +1066,8 @@ class ZIAPushService:
         for rtype in ordered_types:
             if rtype in SKIP_TYPES or rtype not in _DELETE_METHODS:
                 continue
-            if rtype in ("allowlist", "denylist"):
+            # pac_file: never delete, clients may be configured with its URL.
+            if rtype in ("allowlist", "denylist", "pac_file"):
                 continue
 
             baseline_entries = resources.get(rtype) or []
@@ -1466,6 +1485,12 @@ class ZIAPushService:
         self, resource_type: str, name: str, zia_id: str, raw_config: dict
     ) -> PushRecord:
         """Restore a resource to its pre-push state using DB-captured config."""
+        if resource_type == "pac_file":
+            try:
+                self._update_pac_file(zia_id, self._build_payload(resource_type, raw_config))
+                return PushRecord(resource_type, name, "rollback_restored", zia_id=zia_id)
+            except Exception as exc:
+                return PushRecord(resource_type, name, f"rollback_failed:{str(exc)[:150]}")
         if resource_type not in _WRITE_METHODS:
             return PushRecord(resource_type, name, "rollback_skipped:no_write_method")
         _, update_method_name = _WRITE_METHODS[resource_type]
@@ -2013,6 +2038,13 @@ class ZIAPushService:
         Falls back to raw strip+normalize if _build_payload raises (e.g. during classify_wipe
         when _target_known_ids is not populated).
         """
+        if resource_type == "pac_file":
+            # A new version is only worth publishing for a script or description
+            # change; the commit message and domain differ between tenants.
+            return all(
+                (baseline_config.get(k) or "") == (existing_config.get(k) or "")
+                for k in ("pacContent", "description")
+            )
         try:
             src = self._normalize(self._build_payload(resource_type, baseline_config))
             tgt = self._normalize(self._build_payload(resource_type, existing_config))
@@ -2184,6 +2216,9 @@ class ZIAPushService:
                 return PushRecord(resource_type=resource_type, name=name, status="updated")
             except Exception as exc:
                 return self._classify_error(resource_type, name, exc)
+
+        if resource_type == "pac_file":
+            return self._push_pac_file(name, raw_config, action, target_id)
 
         if resource_type not in _WRITE_METHODS:
             return PushRecord(resource_type=resource_type, name=name, status="skipped")
@@ -2439,6 +2474,65 @@ class ZIAPushService:
                     "rule kept DISABLED — scope fields still stripped; resolve manually before enabling (see below)",
                 )
         return payload, record_warnings
+
+    def _push_pac_file(
+        self, name: str, raw_config: dict, action: str, target_id: Optional[str]
+    ) -> PushRecord:
+        """Create a PAC file, or publish the baseline script as a new version."""
+        payload = self._build_payload("pac_file", raw_config)
+        if not payload["pac_content"]:
+            return PushRecord(
+                "pac_file",
+                name,
+                "skipped",
+                ["no script content in the source — re-import the source tenant"],
+            )
+        warnings = []
+        if re.search(r"\$\{(SECONDARY_)?GATEWAY\.", payload["pac_content"]):
+            warnings.append(
+                "script references a subcloud-specific gateway — confirm the target "
+                "tenant has that subcloud"
+            )
+        try:
+            if action == "update" and target_id:
+                self._update_pac_file(target_id, payload)
+                return PushRecord("pac_file", name, "updated", warnings, zia_id=str(target_id))
+            # The hosting domain belongs to the target tenant, never the source.
+            domain = self._target_pac_domain()
+            if domain:
+                payload["domain"] = domain
+            result = self._client.create_pac_file(payload)
+            return PushRecord(
+                "pac_file", name, "created", warnings, zia_id=str(result.get("id", ""))
+            )
+        except Exception as exc:
+            return self._classify_error("pac_file", name, exc)
+
+    def _update_pac_file(self, pac_id, payload: dict) -> None:
+        """Publish payload as a new version on top of the deployed one."""
+        versions = self._client.get_pac_file_versions(int(pac_id))
+        if not versions:
+            raise RuntimeError(f"PAC file {pac_id} has no versions")
+        current = next(
+            (v for v in versions if v.get("pacVersionStatus") == "DEPLOYED"),
+            None,
+        ) or max(versions, key=lambda v: v.get("pacVersion", 0))
+        self._client.update_pac_file_content(int(pac_id), current["pacVersion"], payload)
+
+    def _target_pac_domain(self) -> Optional[str]:
+        from db.database import get_session
+        from db.models import ZIAResource
+
+        with get_session() as session:
+            rows = (
+                session.query(ZIAResource)
+                .filter_by(tenant_id=self._tenant_id, resource_type="pac_file", is_deleted=False)
+                .all()
+            )
+            return next(
+                (r.raw_config["domain"] for r in rows if (r.raw_config or {}).get("domain")),
+                None,
+            )
 
     def _push_cloud_app_rule(
         self,
@@ -2781,6 +2875,7 @@ class ZIAPushService:
             "cloud_app_control_rule": self._norm_cloud_app_control_rule,
             "cloud_app_instance": self._norm_cloud_app_instance,
             "location": self._norm_location,
+            "pac_file": self._norm_pac_file,
             "proxy": self._norm_proxy,
             "root_certificate": self._norm_root_certificate,
             "sandbox_rule": self._norm_sandbox_rule,
@@ -2920,6 +3015,10 @@ class ZIAPushService:
         # Strip server-computed fields that cause schema failures
         for f in ("default_dns_rule_name_used", "is_web_eun_enabled"):
             cfg.pop(f, None)
+        pool = cfg.get("zpa_ip_group") or {}
+        pool_id = self._zpa_ip_pool_ids.get((pool.get("name") or "").lower())
+        if pool_id:
+            cfg["zpa_ip_group"] = dict(pool, id=pool_id)
         self._norm_ref_fields(
             cfg,
             ref_fields=(
@@ -3047,6 +3146,23 @@ class ZIAPushService:
         if not body.get("certTypes"):
             body["certTypes"] = ["PROXY_CHAINING"]
         return body
+
+    def _norm_pac_file(self, cfg: dict) -> dict:
+        """Rebuild the write payload from an imported PAC record.
+
+        The record carries server-side fields (pacUrl, counters, timestamps) and
+        the source tenant's domain, none of which may be sent back.
+        """
+        return {
+            "name": cfg.get("name") or "",
+            "description": cfg.get("description") or "",
+            "pac_content": cfg.get("pacContent") or "",
+            "pac_commit_message": cfg.get("pacCommitMessage") or "Cloned by zs-config",
+            "pac_verification_status": "VERIFY_NOERR",
+            # The imported script is the deployed one, and a new file's first
+            # version has to be deployed.
+            "pac_version_status": "DEPLOYED",
+        }
 
     def _norm_proxy(self, cfg: dict) -> dict:
         """Reduce a third-party proxy to what add_proxy accepts.
@@ -3842,6 +3958,9 @@ def _is_zscaler_managed(resource_type: str, raw_config: dict) -> bool:
       Includes: "Smart Isolation One Click Rule" (ssl_inspection_rule, predefined=True in API
       but guarded by name as belt-and-suspenders in case raw_config was captured without it)
     """
+    # Zscaler's default PAC files carry editable:false and reject writes.
+    if resource_type == "pac_file" and raw_config.get("editable") is False:
+        return True
     if resource_type in (
         "url_filter_cloud_app_settings",
         "advanced_settings",
